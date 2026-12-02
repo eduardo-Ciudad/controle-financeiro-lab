@@ -47,6 +47,10 @@ public class Cliente {
     private Boolean ativo = true;
 
     @Setter
+    @Column(nullable = false)
+    private Boolean balcao = false;
+
+    @Setter
     @Column(name = "criado_em", nullable = false, updatable = false)
     private OffsetDateTime criadoEm = OffsetDateTime.now();
 
