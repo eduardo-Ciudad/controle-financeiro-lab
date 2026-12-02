@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -157,6 +158,42 @@ public class SaldoService {
                         row[2] instanceof BigDecimal ? (BigDecimal) row[2] : new BigDecimal(row[2].toString())
                 ))
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public ResumoMesResponse resumoMes(YearMonth mes) {
+        Long usuarioId = usuarioAutenticadoService.getUsuarioId();
+
+        TotaisDoPeriodo doMes = totaisDoMes(usuarioId, mes);
+        TotaisDoPeriodo doMesAnterior = totaisDoMes(usuarioId, mes.minusMonths(1));
+        TotalEmAberto aReceber = lancamentoRepository.totalAReceber(usuarioId);
+        TotalEmAberto aPagar = lancamentoFornecedorRepository.totalAPagar(usuarioId);
+
+        return new ResumoMesResponse(
+                mes.toString(),
+                doMes.vendido(),
+                doMes.recebido(),
+                doMesAnterior.vendido(),
+                doMesAnterior.recebido(),
+                totalOuZero(aReceber),
+                quantidadeOuZero(aReceber),
+                totalOuZero(aPagar),
+                quantidadeOuZero(aPagar)
+        );
+    }
+
+    private TotaisDoPeriodo totaisDoMes(Long usuarioId, YearMonth mes) {
+        List<Lancamento> lancamentos = lancamentoRepository
+                .buscarDoPeriodo(usuarioId, mes.atDay(1), mes.atEndOfMonth());
+        return TotaisDoPeriodo.calcular(lancamentos);
+    }
+
+    private static BigDecimal totalOuZero(TotalEmAberto emAberto) {
+        return emAberto == null || emAberto.getTotal() == null ? BigDecimal.ZERO : emAberto.getTotal();
+    }
+
+    private static long quantidadeOuZero(TotalEmAberto emAberto) {
+        return emAberto == null || emAberto.getQuantidade() == null ? 0L : emAberto.getQuantidade();
     }
 
     private SaldoClienteResponse toResponse(Long id, String nome, BigDecimal saldo) {

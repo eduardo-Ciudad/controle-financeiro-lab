@@ -4,11 +4,13 @@ import com.eduardo.financialcontrol.auth.Usuario;
 import com.eduardo.financialcontrol.cliente.Cliente;
 import com.eduardo.financialcontrol.cliente.ClienteRepository;
 import com.eduardo.financialcontrol.cliente.ClienteService;
+import com.eduardo.financialcontrol.fornecedor.LancamentoFornecedorRepository;
 import com.eduardo.financialcontrol.lancamento.Categoria;
 import com.eduardo.financialcontrol.lancamento.Lancamento;
 import com.eduardo.financialcontrol.lancamento.LancamentoRepository;
 import com.eduardo.financialcontrol.lancamento.Natureza;
 import com.eduardo.financialcontrol.saldo.dto.ResumoDashboard;
+import com.eduardo.financialcontrol.saldo.dto.ResumoMesResponse;
 import com.eduardo.financialcontrol.saldo.dto.SaldoClienteResponse;
 import com.eduardo.financialcontrol.security.UsuarioAutenticadoService;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,6 +27,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.YearMonth;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,6 +40,7 @@ class SaldoServiceTest {
     @Mock ClienteRepository clienteRepository;
     @Mock ClienteService clienteService;
     @Mock UsuarioAutenticadoService usuarioAutenticadoService;
+    @Mock LancamentoFornecedorRepository lancamentoFornecedorRepository;
     @InjectMocks SaldoService saldoService;
 
     private Usuario usuario;
@@ -132,6 +136,85 @@ class SaldoServiceTest {
         assertThat(page.getContent()).hasSize(2);
         assertThat(page.getContent().get(0).saldoAcumulado()).isEqualByComparingTo("20000.00");
         assertThat(page.getContent().get(1).saldoAcumulado()).isEqualByComparingTo("10000.00");
+    }
+
+    @Test
+    void resumoMes_calculaMesPedidoEMesAnterior() {
+        // Arrange
+        Cliente cliente = clienteComId(1L, "João");
+        when(lancamentoRepository.buscarDoPeriodo(1L, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)))
+                .thenReturn(List.of(
+                        lancamento(1L, cliente, Natureza.DEBITO, Categoria.COMPRA, "500.00"),
+                        lancamento(2L, cliente, Natureza.CREDITO, Categoria.PAGAMENTO, "200.00")));
+        when(lancamentoRepository.buscarDoPeriodo(1L, LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31)))
+                .thenReturn(List.of(
+                        lancamento(3L, cliente, Natureza.DEBITO, Categoria.COMPRA, "400.00")));
+
+        // Act
+        ResumoMesResponse resumo = saldoService.resumoMes(YearMonth.of(2026, 11));
+
+        // Assert
+        assertThat(resumo.mes()).isEqualTo("2026-11");
+        assertThat(resumo.vendido()).isEqualByComparingTo("500.00");
+        assertThat(resumo.recebido()).isEqualByComparingTo("200.00");
+        assertThat(resumo.vendidoMesAnterior()).isEqualByComparingTo("400.00");
+        assertThat(resumo.recebidoMesAnterior()).isEqualByComparingTo("0.00");
+    }
+
+    @Test
+    void resumoMes_janeiro_mesAnteriorEDezembroDoAnoAnterior() {
+        // Act
+        saldoService.resumoMes(YearMonth.of(2027, 1));
+
+        // Assert
+        verify(lancamentoRepository).buscarDoPeriodo(1L, LocalDate.of(2027, 1, 1), LocalDate.of(2027, 1, 31));
+        verify(lancamentoRepository).buscarDoPeriodo(1L, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31));
+    }
+
+    @Test
+    void resumoMes_montaTotaisEmAbertoDeClientesEFornecedores() {
+        // Arrange
+        when(lancamentoRepository.totalAReceber(1L)).thenReturn(emAberto("2637.40", 4L));
+        when(lancamentoFornecedorRepository.totalAPagar(1L)).thenReturn(emAberto("3330.40", 2L));
+
+        // Act
+        ResumoMesResponse resumo = saldoService.resumoMes(YearMonth.of(2026, 11));
+
+        // Assert
+        assertThat(resumo.totalAReceber()).isEqualByComparingTo("2637.40");
+        assertThat(resumo.clientesDevendo()).isEqualTo(4L);
+        assertThat(resumo.totalAPagarFornecedores()).isEqualByComparingTo("3330.40");
+        assertThat(resumo.fornecedoresAPagar()).isEqualTo(2L);
+    }
+
+    @Test
+    void resumoMes_semDadosESemProjecao_retornaZeros() {
+        // Act
+        ResumoMesResponse resumo = saldoService.resumoMes(YearMonth.of(2026, 11));
+
+        // Assert
+        assertThat(resumo.vendido()).isEqualByComparingTo("0.00");
+        assertThat(resumo.recebido()).isEqualByComparingTo("0.00");
+        assertThat(resumo.vendidoMesAnterior()).isEqualByComparingTo("0.00");
+        assertThat(resumo.recebidoMesAnterior()).isEqualByComparingTo("0.00");
+        assertThat(resumo.totalAReceber()).isEqualByComparingTo("0.00");
+        assertThat(resumo.clientesDevendo()).isZero();
+        assertThat(resumo.totalAPagarFornecedores()).isEqualByComparingTo("0.00");
+        assertThat(resumo.fornecedoresAPagar()).isZero();
+    }
+
+    private TotalEmAberto emAberto(String total, Long quantidade) {
+        return new TotalEmAberto() {
+            @Override
+            public BigDecimal getTotal() {
+                return new BigDecimal(total);
+            }
+
+            @Override
+            public Long getQuantidade() {
+                return quantidade;
+            }
+        };
     }
 
     private Cliente clienteComId(Long id, String nome) {
