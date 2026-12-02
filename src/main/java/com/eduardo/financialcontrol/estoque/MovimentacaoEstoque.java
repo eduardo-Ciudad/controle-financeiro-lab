@@ -51,6 +51,13 @@ public class MovimentacaoEstoque {
     @Column(name = "lancamento_fornecedor_id")
     private Long lancamentoFornecedorId;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "motivo_ajuste", length = 20)
+    private MotivoAjuste motivoAjuste;
+
+    @Column(length = 255)
+    private String observacao;
+
     @Column(name = "data_competencia", nullable = false)
     private LocalDate dataCompetencia;
 
