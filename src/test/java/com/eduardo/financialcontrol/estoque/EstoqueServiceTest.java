@@ -4,7 +4,9 @@ package com.eduardo.financialcontrol.estoque;
 import com.eduardo.financialcontrol.auth.Usuario;
 import com.eduardo.financialcontrol.estoque.dto.AjusteEstoqueRequest;
 import com.eduardo.financialcontrol.estoque.dto.EstoqueResponse;
+import com.eduardo.financialcontrol.estoque.dto.MovimentacaoEstoqueLinha;
 import com.eduardo.financialcontrol.produto.Produto;
+import com.eduardo.financialcontrol.produto.ProdutoEstoqueViewFake;
 import com.eduardo.financialcontrol.produto.ProdutoRepository;
 import com.eduardo.financialcontrol.security.UsuarioAutenticadoService;
 import com.eduardo.financialcontrol.shared.exception.RecursoNaoEncontradoException;
@@ -16,17 +18,24 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -221,33 +230,21 @@ class EstoqueServiceTest {
 
     @Test
     void calcularValorTotalEstoque_deveCalcularCustoEVenda() {
-        Produto produto2 = new Produto(usuario);
-        produto2.setId(2L);
-        produto2.setNome("Tecido Seda");
-        produto2.setPrecoVenda(new BigDecimal("50.00"));
-        produto2.setPrecoCusto(new BigDecimal("30.00"));
-        produto2.setAtivo(true);
-
-        when(produtoRepository.findAllByAtivoTrueAndUsuarioId(1L)).thenReturn(List.of(produto, produto2));
-        // produto1: 10 unidades → custo 150.00, venda 250.00
-        when(movimentacaoEstoqueRepository.calcularEstoque(1L, 1L)).thenReturn(new BigDecimal("10"));
-        // produto2: 5 unidades → custo 150.00, venda 250.00
-        when(movimentacaoEstoqueRepository.calcularEstoque(2L, 1L)).thenReturn(new BigDecimal("5"));
+        when(produtoRepository.buscarComEstoque(1L)).thenReturn(List.of(
+                ProdutoEstoqueViewFake.ativo(1L, "Tecido Algodão", "15.00", "25.00", "10"),
+                ProdutoEstoqueViewFake.ativo(2L, "Tecido Seda", "30.00", "50.00", "5")));
 
         var resultado = estoqueService.calcularValorTotalEstoque();
 
-        // totalCusto = (10*15) + (5*30) = 150 + 150 = 300.00
-        // totalVenda = (10*25) + (5*50) = 250 + 250 = 500.00
         assertThat(resultado.get("totalCusto")).isEqualByComparingTo("300.00");
         assertThat(resultado.get("totalVenda")).isEqualByComparingTo("500.00");
+        verify(movimentacaoEstoqueRepository, never()).calcularEstoque(any(), any());
     }
 
     @Test
     void calcularValorTotalEstoque_deveIgnorarProdutoComEstoqueZero() {
-        // Produto com estoque zero não deve entrar na soma.
-        // Esse cenário protege contra o caso de alguém remover o if > 0.
-        when(produtoRepository.findAllByAtivoTrueAndUsuarioId(1L)).thenReturn(List.of(produto));
-        when(movimentacaoEstoqueRepository.calcularEstoque(1L, 1L)).thenReturn(BigDecimal.ZERO);
+        when(produtoRepository.buscarComEstoque(1L)).thenReturn(List.of(
+                ProdutoEstoqueViewFake.ativo(1L, "Tecido Algodão", "15.00", "25.00", "0")));
 
         var resultado = estoqueService.calcularValorTotalEstoque();
 
@@ -257,15 +254,137 @@ class EstoqueServiceTest {
 
     @Test
     void calcularValorTotalEstoque_deveCalcularVendaMesmoPrecoCustoNull() {
+        when(produtoRepository.buscarComEstoque(1L)).thenReturn(List.of(
+                ProdutoEstoqueViewFake.ativo(1L, "Tecido Algodão", null, "25.00", "10")));
 
-        produto.setPrecoCusto(null);
-
-        when(produtoRepository.findAllByAtivoTrueAndUsuarioId(1L)).thenReturn(List.of(produto));
-        when(movimentacaoEstoqueRepository.calcularEstoque(1L, 1L)).thenReturn(new BigDecimal("10"));
         var resultado = estoqueService.calcularValorTotalEstoque();
 
         assertThat(resultado.get("totalCusto")).isEqualByComparingTo("0.00");
         assertThat(resultado.get("totalVenda")).isEqualByComparingTo("250.00");
+    }
+
+    @Test
+    void calcularValorTotalEstoque_deveIgnorarProdutoInativo() {
+        when(produtoRepository.buscarComEstoque(1L)).thenReturn(List.of(
+                new ProdutoEstoqueViewFake(1L, "Tecido Algodão", new BigDecimal("15.00"), new BigDecimal("25.00"),
+                        null, false, new BigDecimal("10"))));
+
+        var resultado = estoqueService.calcularValorTotalEstoque();
+
+        assertThat(resultado.get("totalVenda")).isEqualByComparingTo("0.00");
+    }
+
+    // ========== movimentacoes ==========
+
+    @Test
+    void movimentacoes_primeiraPagina_parteDoSaldoAtual() {
+        Pageable pageable = PageRequest.of(0, 2);
+        when(produtoRepository.findByIdAndUsuarioId(1L, 1L)).thenReturn(Optional.of(produto));
+        when(movimentacaoEstoqueRepository.buscarMovimentacoes(1L, 1L, pageable)).thenReturn(new PageImpl<>(List.of(
+                mov(3L, "SAIDA", "VENDA", "2"),
+                mov(2L, "ENTRADA", "COMPRA", "12")), pageable, 3));
+        when(movimentacaoEstoqueRepository.calcularEstoque(1L, 1L)).thenReturn(new BigDecimal("24"));
+
+        Page<MovimentacaoEstoqueLinha> page = estoqueService.movimentacoes(1L, pageable);
+
+        assertThat(page.getContent()).extracting(MovimentacaoEstoqueLinha::saldoDepois)
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("24"), new BigDecimal("26"));
+        assertThat(page.getTotalElements()).isEqualTo(3);
+        verify(movimentacaoEstoqueRepository, never()).somaDosMaisRecentes(any(), any(), anyInt());
+    }
+
+    @Test
+    void movimentacoes_segundaPagina_descontaOsMaisRecentes() {
+        Pageable pageable = PageRequest.of(1, 2);
+        when(produtoRepository.findByIdAndUsuarioId(1L, 1L)).thenReturn(Optional.of(produto));
+        when(movimentacaoEstoqueRepository.buscarMovimentacoes(1L, 1L, pageable)).thenReturn(new PageImpl<>(List.of(
+                mov(1L, "ENTRADA", "AJUSTE", "14")), pageable, 3));
+        when(movimentacaoEstoqueRepository.calcularEstoque(1L, 1L)).thenReturn(new BigDecimal("24"));
+        when(movimentacaoEstoqueRepository.somaDosMaisRecentes(1L, 1L, 2)).thenReturn(new BigDecimal("10"));
+
+        Page<MovimentacaoEstoqueLinha> page = estoqueService.movimentacoes(1L, pageable);
+
+        assertThat(page.getContent().get(0).saldoDepois()).isEqualByComparingTo("14");
+    }
+
+    @Test
+    void movimentacoes_produtoInativo_continuaVisivel() {
+        produto.setAtivo(false);
+        Pageable pageable = PageRequest.of(0, 20);
+        when(produtoRepository.findByIdAndUsuarioId(1L, 1L)).thenReturn(Optional.of(produto));
+        when(movimentacaoEstoqueRepository.buscarMovimentacoes(1L, 1L, pageable)).thenReturn(Page.empty(pageable));
+        when(movimentacaoEstoqueRepository.calcularEstoque(1L, 1L)).thenReturn(BigDecimal.ZERO);
+
+        assertThat(estoqueService.movimentacoes(1L, pageable).getContent()).isEmpty();
+    }
+
+    @Test
+    void movimentacoes_produtoInexistente_deveLancarExcecao() {
+        when(produtoRepository.findByIdAndUsuarioId(99L, 1L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> estoqueService.movimentacoes(99L, PageRequest.of(0, 20)))
+                .isInstanceOf(RecursoNaoEncontradoException.class);
+    }
+
+    // ========== vendidosUltimos30Dias ==========
+
+    @Test
+    void vendidosUltimos30Dias_consultaJanelaDe30DiasContandoHoje() {
+        LocalDate esperado = LocalDate.now(ZoneId.of("America/Sao_Paulo")).minusDays(29);
+        when(movimentacaoEstoqueRepository.vendidosDesde(1L, 1L, esperado)).thenReturn(new BigDecimal("5"));
+
+        assertThat(estoqueService.vendidosUltimos30Dias(1L)).isEqualByComparingTo("5");
+    }
+
+    @Test
+    void vendidosUltimos30Dias_negativo_viraZero() {
+        when(movimentacaoEstoqueRepository.vendidosDesde(eq(1L), eq(1L), any())).thenReturn(new BigDecimal("-1"));
+
+        assertThat(estoqueService.vendidosUltimos30Dias(1L)).isEqualByComparingTo("0");
+    }
+
+    // ========== registrarEstoqueInicial ==========
+
+    @Test
+    void registrarEstoqueInicial_entradaDeContagemAoPrecoDeCusto() {
+        when(movimentacaoEstoqueRepository.save(any(MovimentacaoEstoque.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        MovimentacaoEstoque mov = estoqueService.registrarEstoqueInicial(produto, new BigDecimal("12"));
+
+        assertThat(mov.getTipo()).isEqualTo(TipoMovimentacao.ENTRADA);
+        assertThat(mov.getOrigem()).isEqualTo(OrigemMovimentacao.AJUSTE);
+        assertThat(mov.getMotivoAjuste()).isEqualTo(MotivoAjuste.CONTAGEM);
+        assertThat(mov.getObservacao()).isEqualTo("Estoque inicial");
+        assertThat(mov.getPrecoUnitario()).isEqualByComparingTo("15.00");
+        assertThat(mov.getDataCompetencia()).isEqualTo(LocalDate.now(ZoneId.of("America/Sao_Paulo")));
+    }
+
+    @Test
+    void registrarEstoqueInicial_semCusto_usaPrecoDeVenda() {
+        produto.setPrecoCusto(null);
+        when(movimentacaoEstoqueRepository.save(any(MovimentacaoEstoque.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        MovimentacaoEstoque mov = estoqueService.registrarEstoqueInicial(produto, new BigDecimal("12"));
+
+        assertThat(mov.getPrecoUnitario()).isEqualByComparingTo("25.00");
+    }
+
+    private MovimentacaoEstoqueView mov(Long id, String tipo, String origem, String quantidade) {
+        return new MovimentacaoFake(id, tipo, origem, new BigDecimal(quantidade));
+    }
+
+    private record MovimentacaoFake(Long id, String tipo, String origem, BigDecimal quantidade)
+            implements MovimentacaoEstoqueView {
+        public Long getId() { return id; }
+        public LocalDate getData() { return LocalDate.of(2026, 11, 25); }
+        public String getTipo() { return tipo; }
+        public String getOrigem() { return origem; }
+        public BigDecimal getQuantidade() { return quantidade; }
+        public String getClienteNome() { return null; }
+        public String getFornecedorNome() { return null; }
+        public String getMotivoAjuste() { return null; }
+        public String getObservacao() { return null; }
     }
 
     // ========== consultarEstoque ==========
@@ -297,7 +416,7 @@ class EstoqueServiceTest {
 
     @Test
     void registrarAjuste_saida_comEstoqueSuficiente_deveRegistrar() {
-        var request = new AjusteEstoqueRequest(TipoMovimentacao.SAIDA, new BigDecimal("5"), "Perda");
+        var request = new AjusteEstoqueRequest(TipoMovimentacao.SAIDA, new BigDecimal("5"), "Perda", null);
 
         when(produtoRepository.findByIdAndUsuarioId(1L, 1L)).thenReturn(Optional.of(produto));
 
@@ -327,7 +446,7 @@ class EstoqueServiceTest {
 
     @Test
     void registrarAjuste_saida_comEstoqueInsuficiente_deveLancarExcecao() {
-        var request = new AjusteEstoqueRequest(TipoMovimentacao.SAIDA, new BigDecimal("20"), "Perda");
+        var request = new AjusteEstoqueRequest(TipoMovimentacao.SAIDA, new BigDecimal("20"), "Perda", null);
 
         when(produtoRepository.findByIdAndUsuarioId(1L, 1L)).thenReturn(Optional.of(produto));
         when(movimentacaoEstoqueRepository.calcularEstoque(1L, 1L))
@@ -343,7 +462,7 @@ class EstoqueServiceTest {
 
     @Test
     void registrarAjuste_entrada_deveRegistrarSemValidarEstoque() {
-        var request = new AjusteEstoqueRequest(TipoMovimentacao.ENTRADA, new BigDecimal("50"), "Reposição");
+        var request = new AjusteEstoqueRequest(TipoMovimentacao.ENTRADA, new BigDecimal("50"), "Reposição", null);
 
         when(produtoRepository.findByIdAndUsuarioId(1L, 1L)).thenReturn(Optional.of(produto));
         // Só precisa de uma chamada: consultarEstoque no retorno
@@ -369,7 +488,7 @@ class EstoqueServiceTest {
     @Test
     void registrarAjuste_produtoInativo_deveLancarExcecao() {
         produto.setAtivo(false);
-        var request = new AjusteEstoqueRequest(TipoMovimentacao.ENTRADA, new BigDecimal("10"), "Teste");
+        var request = new AjusteEstoqueRequest(TipoMovimentacao.ENTRADA, new BigDecimal("10"), "Teste", null);
 
         when(produtoRepository.findByIdAndUsuarioId(1L, 1L)).thenReturn(Optional.of(produto));
 
@@ -381,7 +500,7 @@ class EstoqueServiceTest {
 
     @Test
     void registrarAjuste_produtoInexistente_deveLancarExcecao() {
-        var request = new AjusteEstoqueRequest(TipoMovimentacao.ENTRADA, new BigDecimal("10"), "Teste");
+        var request = new AjusteEstoqueRequest(TipoMovimentacao.ENTRADA, new BigDecimal("10"), "Teste", null);
 
         when(produtoRepository.findByIdAndUsuarioId(99L, 1L)).thenReturn(Optional.empty());
 
@@ -390,5 +509,36 @@ class EstoqueServiceTest {
 
         verify(movimentacaoEstoqueRepository, never()).save(any());
     }
-}
 
+    @Test
+    void registrarAjuste_persisteCategoriaEObservacao() {
+        var request = new AjusteEstoqueRequest(TipoMovimentacao.SAIDA, new BigDecimal("1"), "  Embalagem danificada ",
+                MotivoAjuste.AVARIA);
+        when(produtoRepository.findByIdAndUsuarioId(1L, 1L)).thenReturn(Optional.of(produto));
+        when(movimentacaoEstoqueRepository.calcularEstoque(1L, 1L)).thenReturn(new BigDecimal("24"));
+        when(movimentacaoEstoqueRepository.save(any(MovimentacaoEstoque.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        estoqueService.registrarAjuste(1L, request);
+
+        ArgumentCaptor<MovimentacaoEstoque> captor = ArgumentCaptor.forClass(MovimentacaoEstoque.class);
+        verify(movimentacaoEstoqueRepository).save(captor.capture());
+        assertThat(captor.getValue().getMotivoAjuste()).isEqualTo(MotivoAjuste.AVARIA);
+        assertThat(captor.getValue().getObservacao()).isEqualTo("Embalagem danificada");
+        assertThat(captor.getValue().getDataCompetencia()).isEqualTo(LocalDate.now(ZoneId.of("America/Sao_Paulo")));
+    }
+
+    @Test
+    void registrarAjuste_semCategoria_usaOutroESemObservacaoEmBranco() {
+        var request = new AjusteEstoqueRequest(TipoMovimentacao.ENTRADA, new BigDecimal("3"), "   ", null);
+        when(produtoRepository.findByIdAndUsuarioId(1L, 1L)).thenReturn(Optional.of(produto));
+        when(movimentacaoEstoqueRepository.calcularEstoque(1L, 1L)).thenReturn(new BigDecimal("3"));
+        when(movimentacaoEstoqueRepository.save(any(MovimentacaoEstoque.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        estoqueService.registrarAjuste(1L, request);
+
+        ArgumentCaptor<MovimentacaoEstoque> captor = ArgumentCaptor.forClass(MovimentacaoEstoque.class);
+        verify(movimentacaoEstoqueRepository).save(captor.capture());
+        assertThat(captor.getValue().getMotivoAjuste()).isEqualTo(MotivoAjuste.OUTRO);
+        assertThat(captor.getValue().getObservacao()).isNull();
+    }
+}
