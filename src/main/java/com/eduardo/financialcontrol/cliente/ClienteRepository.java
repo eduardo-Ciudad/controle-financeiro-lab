@@ -12,6 +12,8 @@ public interface ClienteRepository extends JpaRepository<Cliente, Long> {
 
     Optional<Cliente> findByIdAndUsuarioId(Long id, Long usuarioId);
 
+    Optional<Cliente> findByUsuarioIdAndBalcaoTrue(Long usuarioId);
+
     Optional<Cliente> findByDocumentoAndUsuarioId(String documento, Long usuarioId);
 
     Page<Cliente> findByAtivoTrueAndUsuarioId(Long usuarioId, Pageable pageable);
@@ -94,6 +96,7 @@ END
             LIMIT 1
         ) u ON TRUE
         WHERE c.usuario_id = :usuarioId
+        AND c.balcao = FALSE
         AND c.ativo = :ativo
         AND (:situacao = 'TODOS'
              OR (:situacao = 'DEVENDO' AND COALESCE(s.saldo, 0) > 0)
@@ -115,6 +118,7 @@ END
             GROUP BY l.cliente_id
         ) s ON s.cliente_id = c.id
         WHERE c.usuario_id = :usuarioId
+        AND c.balcao = FALSE
         AND c.ativo = :ativo
         AND (:situacao = 'TODOS'
              OR (:situacao = 'DEVENDO' AND COALESCE(s.saldo, 0) > 0)
@@ -143,6 +147,7 @@ END
             GROUP BY l.cliente_id
         ) s ON s.cliente_id = c.id
         WHERE c.usuario_id = :usuarioId
+        AND c.balcao = FALSE
         """, nativeQuery = true)
     ContagemClientesView contarPorSituacao(@Param("usuarioId") Long usuarioId);
 }
