@@ -194,6 +194,66 @@ class ClienteServiceTest {
         assertThat(contagem.inativos()).isEqualTo(2L);
     }
 
+    @Test
+    void consumidorBalcao_jaExiste_reaproveitaSemCriar() {
+        // Arrange
+        Cliente balcao = clienteComId(50L, "Consumidor balcão");
+        balcao.setBalcao(true);
+        when(clienteRepository.findByUsuarioIdAndBalcaoTrue(1L)).thenReturn(Optional.of(balcao));
+
+        // Act
+        Cliente resultado = clienteService.consumidorBalcao();
+
+        // Assert
+        assertThat(resultado).isSameAs(balcao);
+        verify(clienteRepository, never()).save(any());
+    }
+
+    @Test
+    void consumidorBalcao_naoExiste_criaComNomePadrao() {
+        // Arrange
+        when(clienteRepository.findByUsuarioIdAndBalcaoTrue(1L)).thenReturn(Optional.empty());
+        when(clienteRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        // Act
+        Cliente resultado = clienteService.consumidorBalcao();
+
+        // Assert
+        assertThat(resultado.getNome()).isEqualTo("Consumidor balcão");
+        assertThat(resultado.getBalcao()).isTrue();
+        assertThat(resultado.getAtivo()).isTrue();
+        assertThat(resultado.getUsuario()).isSameAs(usuario);
+    }
+
+    @Test
+    void atualizar_consumidorBalcao_lancaRegraDeNegocio() {
+        // Arrange
+        Cliente balcao = clienteComId(50L, "Consumidor balcão");
+        balcao.setBalcao(true);
+        when(clienteRepository.findByIdAndUsuarioId(50L, 1L)).thenReturn(Optional.of(balcao));
+        ClienteRequest request = new ClienteRequest("Outro nome", null, null, null, null);
+
+        // Act & Assert
+        assertThatThrownBy(() -> clienteService.atualizar(50L, request))
+                .isInstanceOf(RegraDeNegocioException.class)
+                .hasMessage("O consumidor balcão não pode ser alterado.");
+        verify(clienteRepository, never()).save(any());
+    }
+
+    @Test
+    void inativar_consumidorBalcao_lancaRegraDeNegocio() {
+        // Arrange
+        Cliente balcao = clienteComId(50L, "Consumidor balcão");
+        balcao.setBalcao(true);
+        when(clienteRepository.findByIdAndUsuarioId(50L, 1L)).thenReturn(Optional.of(balcao));
+
+        // Act & Assert
+        assertThatThrownBy(() -> clienteService.inativar(50L))
+                .isInstanceOf(RegraDeNegocioException.class)
+                .hasMessage("O consumidor balcão não pode ser alterado.");
+        verify(clienteRepository, never()).save(any());
+    }
+
     private ClienteResumoView linha(Long id, String nome, String saldo, LocalDate data, String categoria, String forma) {
         return new ClienteResumoView() {
             @Override public Long getId() { return id; }
