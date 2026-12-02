@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.List;
 
 public interface MovimentacaoEstoqueRepository extends JpaRepository<MovimentacaoEstoque, Long> {
@@ -41,4 +42,15 @@ public interface MovimentacaoEstoqueRepository extends JpaRepository<Movimentaca
 
 
     List<MovimentacaoEstoque> findByLancamentoClienteIdAndUsuarioId(Long lancamentoClienteId, Long usuarioId);
+
+    @Query("""
+            SELECT m FROM MovimentacaoEstoque m
+            JOIN FETCH m.produto
+            WHERE m.lancamentoClienteId IN :lancamentoClienteIds
+              AND m.origem = com.eduardo.financialcontrol.estoque.OrigemMovimentacao.VENDA
+              AND m.usuario.id = :usuarioId
+            ORDER BY m.id
+            """)
+    List<MovimentacaoEstoque> buscarItensDasVendas(@Param("lancamentoClienteIds") Collection<Long> lancamentoClienteIds,
+                                                   @Param("usuarioId") Long usuarioId);
 }
