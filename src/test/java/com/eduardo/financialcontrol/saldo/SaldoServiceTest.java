@@ -10,9 +10,11 @@ import com.eduardo.financialcontrol.lancamento.Lancamento;
 import com.eduardo.financialcontrol.lancamento.LancamentoRepository;
 import com.eduardo.financialcontrol.lancamento.Natureza;
 import com.eduardo.financialcontrol.saldo.dto.ResumoDashboard;
+import com.eduardo.financialcontrol.saldo.dto.ResumoMensalResponse;
 import com.eduardo.financialcontrol.saldo.dto.ResumoMesResponse;
 import com.eduardo.financialcontrol.saldo.dto.SaldoClienteResponse;
 import com.eduardo.financialcontrol.security.UsuarioAutenticadoService;
+import com.eduardo.financialcontrol.shared.exception.RegraDeNegocioException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -31,6 +33,7 @@ import java.time.YearMonth;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -201,6 +204,75 @@ class SaldoServiceTest {
         assertThat(resumo.clientesDevendo()).isZero();
         assertThat(resumo.totalAPagarFornecedores()).isEqualByComparingTo("0.00");
         assertThat(resumo.fornecedoresAPagar()).isZero();
+    }
+
+    @Test
+    void resumoMensal_semFiltro_usaHistoricoTodoEMapeiaRecebidoEVendido() {
+        // Arrange
+        Cliente cliente = clienteComId(1L, "João");
+        Lancamento venda = lancamento(1L, cliente, Natureza.DEBITO, Categoria.COMPRA, "300.00");
+        venda.setDataCompetencia(LocalDate.of(2026, 10, 3));
+        Lancamento pagamento = lancamento(2L, cliente, Natureza.CREDITO, Categoria.PAGAMENTO, "120.00");
+        pagamento.setDataCompetencia(LocalDate.of(2026, 11, 4));
+        when(lancamentoRepository.buscarTodos(1L)).thenReturn(List.of(pagamento, venda));
+
+        // Act
+        List<ResumoMensalResponse> resumo = saldoService.resumoMensal(null, null);
+
+        // Assert
+        assertThat(resumo).extracting(ResumoMensalResponse::mes).containsExactly("2026-10", "2026-11");
+        assertThat(resumo.get(0).saidas()).isEqualByComparingTo("300.00");
+        assertThat(resumo.get(0).entradas()).isEqualByComparingTo("0.00");
+        assertThat(resumo.get(1).saidas()).isEqualByComparingTo("0.00");
+        assertThat(resumo.get(1).entradas()).isEqualByComparingTo("120.00");
+    }
+
+    @Test
+    void resumoMensal_comFiltro_buscaSoOIntervaloPedido() {
+        // Act
+        saldoService.resumoMensal(YearMonth.of(2026, 5), YearMonth.of(2026, 11));
+
+        // Assert
+        verify(lancamentoRepository).buscarDoPeriodo(1L, LocalDate.of(2026, 5, 1), LocalDate.of(2026, 11, 30));
+        verify(lancamentoRepository, never()).buscarTodos(anyLong());
+    }
+
+    @Test
+    void resumoMensal_soComDe_lancaRegraDeNegocioSemConsultar() {
+        // Act + Assert
+        assertThatThrownBy(() -> saldoService.resumoMensal(YearMonth.of(2026, 5), null))
+                .isInstanceOf(RegraDeNegocioException.class)
+                .hasMessage("Informe de e ate juntos.");
+        verifyNoInteractions(lancamentoRepository);
+    }
+
+    @Test
+    void resumoMensal_deDepoisDeAte_lancaRegraDeNegocio() {
+        // Act + Assert
+        assertThatThrownBy(() -> saldoService.resumoMensal(YearMonth.of(2026, 12), YearMonth.of(2026, 11)))
+                .isInstanceOf(RegraDeNegocioException.class)
+                .hasMessage("O mês inicial deve ser anterior ou igual ao final.");
+        verifyNoInteractions(lancamentoRepository);
+    }
+
+    @Test
+    void resumoMensal_estornoDeVenda_naoApareceComoRecebido() {
+        // Arrange
+        Cliente cliente = clienteComId(1L, "João");
+        Lancamento venda = lancamento(1L, cliente, Natureza.DEBITO, Categoria.COMPRA, "200.00");
+        venda.setDataCompetencia(LocalDate.of(2026, 11, 10));
+        Lancamento estorno = lancamento(2L, cliente, Natureza.CREDITO, Categoria.ESTORNO, "200.00");
+        estorno.setDataCompetencia(LocalDate.of(2026, 11, 12));
+        estorno.setEstornoDe(venda);
+        when(lancamentoRepository.buscarTodos(1L)).thenReturn(List.of(venda, estorno));
+
+        // Act
+        List<ResumoMensalResponse> resumo = saldoService.resumoMensal(null, null);
+
+        // Assert
+        assertThat(resumo).hasSize(1);
+        assertThat(resumo.get(0).saidas()).isEqualByComparingTo("0.00");
+        assertThat(resumo.get(0).entradas()).isEqualByComparingTo("0.00");
     }
 
     private TotalEmAberto emAberto(String total, Long quantidade) {

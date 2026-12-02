@@ -10,6 +10,7 @@ import com.eduardo.financialcontrol.lancamento.LancamentoRepository;
 import com.eduardo.financialcontrol.lancamento.Natureza;
 import com.eduardo.financialcontrol.saldo.dto.*;
 import com.eduardo.financialcontrol.security.UsuarioAutenticadoService;
+import com.eduardo.financialcontrol.shared.exception.RegraDeNegocioException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
@@ -149,14 +150,24 @@ public class SaldoService {
     }
 
     @Transactional(readOnly = true)
-    public List<ResumoMensalResponse> resumoMensal() {
+    public List<ResumoMensalResponse> resumoMensal(YearMonth de, YearMonth ate) {
+        if ((de == null) != (ate == null)) {
+            throw new RegraDeNegocioException("Informe de e ate juntos.");
+        }
+        if (de != null && de.isAfter(ate)) {
+            throw new RegraDeNegocioException("O mês inicial deve ser anterior ou igual ao final.");
+        }
+
         Long usuarioId = usuarioAutenticadoService.getUsuarioId();
-        return lancamentoRepository.resumoMensal(usuarioId).stream()
-                .map(row -> new ResumoMensalResponse(
-                        (String) row[0],
-                        row[1] instanceof BigDecimal ? (BigDecimal) row[1] : new BigDecimal(row[1].toString()),
-                        row[2] instanceof BigDecimal ? (BigDecimal) row[2] : new BigDecimal(row[2].toString())
-                ))
+        List<Lancamento> lancamentos = de == null
+                ? lancamentoRepository.buscarTodos(usuarioId)
+                : lancamentoRepository.buscarDoPeriodo(usuarioId, de.atDay(1), ate.atEndOfMonth());
+
+        return TotaisDoPeriodo.porMes(lancamentos).entrySet().stream()
+                .map(mes -> new ResumoMensalResponse(
+                        mes.getKey().toString(),
+                        mes.getValue().recebido(),
+                        mes.getValue().vendido()))
                 .toList();
     }
 

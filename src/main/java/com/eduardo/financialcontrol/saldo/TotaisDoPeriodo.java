@@ -4,7 +4,11 @@ import com.eduardo.financialcontrol.lancamento.Categoria;
 import com.eduardo.financialcontrol.lancamento.Lancamento;
 
 import java.math.BigDecimal;
+import java.time.YearMonth;
 import java.util.List;
+import java.util.SortedMap;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 public record TotaisDoPeriodo(BigDecimal vendido, BigDecimal recebido) {
 
@@ -26,6 +30,14 @@ public record TotaisDoPeriodo(BigDecimal vendido, BigDecimal recebido) {
         }
 
         return new TotaisDoPeriodo(vendido, recebido);
+    }
+
+    public static SortedMap<YearMonth, TotaisDoPeriodo> porMes(List<Lancamento> lancamentos) {
+        return lancamentos.stream()
+                .collect(Collectors.groupingBy(
+                        lancamento -> YearMonth.from(lancamento.getDataCompetencia()),
+                        TreeMap::new,
+                        Collectors.collectingAndThen(Collectors.toList(), TotaisDoPeriodo::calcular)));
     }
 
     private static Categoria categoriaAfetada(Lancamento lancamento) {

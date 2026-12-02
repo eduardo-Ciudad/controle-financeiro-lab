@@ -7,7 +7,9 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.List;
+import java.util.SortedMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -121,6 +123,71 @@ class TotaisDoPeriodoTest {
         // Assert
         assertThat(totais.vendido()).isEqualByComparingTo("0.00");
         assertThat(totais.recebido()).isEqualByComparingTo("0.00");
+    }
+
+    @Test
+    void porMes_separaLancamentosDeMesesDiferentes() {
+        // Arrange
+        Lancamento vendaOutubro = lancamentoEm(LocalDate.of(2026, 10, 5), Natureza.DEBITO, Categoria.COMPRA, "100.00");
+        Lancamento vendaNovembro = lancamentoEm(LocalDate.of(2026, 11, 8), Natureza.DEBITO, Categoria.COMPRA, "250.00");
+        Lancamento pagamentoNovembro = lancamentoEm(LocalDate.of(2026, 11, 20), Natureza.CREDITO, Categoria.PAGAMENTO, "90.00");
+
+        // Act
+        SortedMap<YearMonth, TotaisDoPeriodo> porMes =
+                TotaisDoPeriodo.porMes(List.of(vendaOutubro, vendaNovembro, pagamentoNovembro));
+
+        // Assert
+        assertThat(porMes).hasSize(2);
+        assertThat(porMes.get(YearMonth.of(2026, 10)).vendido()).isEqualByComparingTo("100.00");
+        assertThat(porMes.get(YearMonth.of(2026, 10)).recebido()).isEqualByComparingTo("0.00");
+        assertThat(porMes.get(YearMonth.of(2026, 11)).vendido()).isEqualByComparingTo("250.00");
+        assertThat(porMes.get(YearMonth.of(2026, 11)).recebido()).isEqualByComparingTo("90.00");
+    }
+
+    @Test
+    void porMes_devolveMesesEmOrdemCrescente() {
+        // Arrange
+        Lancamento dezembro = lancamentoEm(LocalDate.of(2026, 12, 1), Natureza.DEBITO, Categoria.COMPRA, "10.00");
+        Lancamento junho = lancamentoEm(LocalDate.of(2026, 6, 1), Natureza.DEBITO, Categoria.COMPRA, "10.00");
+        Lancamento setembro = lancamentoEm(LocalDate.of(2026, 9, 1), Natureza.DEBITO, Categoria.COMPRA, "10.00");
+
+        // Act
+        SortedMap<YearMonth, TotaisDoPeriodo> porMes = TotaisDoPeriodo.porMes(List.of(dezembro, junho, setembro));
+
+        // Assert
+        assertThat(porMes.keySet())
+                .containsExactly(YearMonth.of(2026, 6), YearMonth.of(2026, 9), YearMonth.of(2026, 12));
+    }
+
+    @Test
+    void porMes_estornoDeVendaDoMesAnterior_descontaNoMesDoEstorno() {
+        // Arrange
+        Lancamento vendaNovembro = lancamentoEm(LocalDate.of(2026, 11, 28), Natureza.DEBITO, Categoria.COMPRA, "200.00");
+        Lancamento estornoDezembro = lancamentoEm(LocalDate.of(2026, 12, 2), Natureza.CREDITO, Categoria.ESTORNO, "200.00");
+        estornoDezembro.setEstornoDe(vendaNovembro);
+
+        // Act
+        SortedMap<YearMonth, TotaisDoPeriodo> porMes = TotaisDoPeriodo.porMes(List.of(vendaNovembro, estornoDezembro));
+
+        // Assert
+        assertThat(porMes.get(YearMonth.of(2026, 11)).vendido()).isEqualByComparingTo("200.00");
+        assertThat(porMes.get(YearMonth.of(2026, 12)).vendido()).isEqualByComparingTo("-200.00");
+        assertThat(porMes.get(YearMonth.of(2026, 12)).recebido()).isEqualByComparingTo("0.00");
+    }
+
+    @Test
+    void porMes_listaVazia_retornaMapaVazio() {
+        // Act
+        SortedMap<YearMonth, TotaisDoPeriodo> porMes = TotaisDoPeriodo.porMes(List.of());
+
+        // Assert
+        assertThat(porMes).isEmpty();
+    }
+
+    private Lancamento lancamentoEm(LocalDate data, Natureza natureza, Categoria categoria, String valor) {
+        Lancamento l = lancamento(natureza, categoria, valor);
+        l.setDataCompetencia(data);
+        return l;
     }
 
     private Lancamento lancamento(Natureza natureza, Categoria categoria, String valor) {

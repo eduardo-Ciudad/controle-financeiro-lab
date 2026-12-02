@@ -37,16 +37,12 @@ public interface LancamentoRepository extends JpaRepository<Lancamento, Long> {
 
     List<Lancamento> findByDataCompetenciaOrderByIdAsc(LocalDate dataCompetencia);
 
-    @Query(value = """
-        SELECT to_char(data_competencia, 'YYYY-MM') AS mes,
-               COALESCE(SUM(CASE WHEN natureza = 'CREDITO' THEN valor ELSE 0 END), 0) AS entradas,
-               COALESCE(SUM(CASE WHEN natureza = 'DEBITO' THEN valor ELSE 0 END), 0) AS saidas
-        FROM lancamentos
-        WHERE usuario_id = :usuarioId
-        GROUP BY to_char(data_competencia, 'YYYY-MM')
-        ORDER BY mes
-        """, nativeQuery = true)
-    List<Object[]> resumoMensal(@Param("usuarioId") Long usuarioId);
+    @Query("""
+        SELECT l FROM Lancamento l
+        LEFT JOIN FETCH l.estornoDe
+        WHERE l.usuario.id = :usuarioId
+        """)
+    List<Lancamento> buscarTodos(@Param("usuarioId") Long usuarioId);
 
     List<Lancamento> findByCategoriaAndDataCompetenciaBetweenAndUsuarioId(
             Categoria categoria, LocalDate inicio, LocalDate fim, Long usuarioId);
