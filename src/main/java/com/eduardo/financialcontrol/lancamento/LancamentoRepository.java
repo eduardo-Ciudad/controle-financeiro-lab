@@ -98,4 +98,18 @@ public interface LancamentoRepository extends JpaRepository<Lancamento, Long> {
         AND l.usuario.id = :usuarioId
         """)
     List<Long> idsEstornados(@Param("ids") Collection<Long> ids, @Param("usuarioId") Long usuarioId);
+
+    Optional<Lancamento> findByVendaIdAndUsuarioId(Long vendaId, Long usuarioId);
+
+    @Query("""
+        SELECT l FROM Lancamento l
+        JOIN FETCH l.cliente
+        WHERE l.usuario.id = :usuarioId
+        AND l.categoria = com.eduardo.financialcontrol.lancamento.Categoria.COMPRA
+        AND l.dataCompetencia BETWEEN :inicio AND :fim
+        ORDER BY l.dataCompetencia DESC, l.id DESC
+        """)
+    List<Lancamento> buscarVendasDoPeriodo(@Param("usuarioId") Long usuarioId,
+                                           @Param("inicio") LocalDate inicio,
+                                           @Param("fim") LocalDate fim);
 }
