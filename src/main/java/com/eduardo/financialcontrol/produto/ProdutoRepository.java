@@ -28,4 +28,20 @@ public interface ProdutoRepository extends JpaRepository<Produto, Long> {
     Page<Produto> findByAtivoTrueAndUsuarioId(Long usuarioId, Pageable pageable);
 
     List<Produto> findAllByAtivoTrueAndUsuarioId(Long usuarioId);
+
+    @Query(value = """
+            SELECT p.id AS "id",
+                   p.nome AS "nome",
+                   p.descricao AS "descricao",
+                   p.preco_custo AS "precoCusto",
+                   p.preco_venda AS "precoVenda",
+                   p.estoque_minimo AS "estoqueMinimo",
+                   p.ativo AS "ativo",
+                   COALESCE(SUM(CASE WHEN m.tipo = 'ENTRADA' THEN m.quantidade ELSE -m.quantidade END), 0) AS "quantidade"
+            FROM produtos p
+            LEFT JOIN movimentacao_estoque m ON m.produto_id = p.id AND m.usuario_id = p.usuario_id
+            WHERE p.usuario_id = :usuarioId
+            GROUP BY p.id
+            """, nativeQuery = true)
+    List<ProdutoEstoqueView> buscarComEstoque(@Param("usuarioId") Long usuarioId);
 }
