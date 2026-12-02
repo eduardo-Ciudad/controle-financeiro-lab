@@ -27,6 +27,7 @@ import java.util.Set;
 public class ClienteService {
 
     private static final Set<String> SITUACOES = Set.of("TODOS", "DEVENDO", "CREDITO", "INATIVOS");
+    private static final String NOME_BALCAO = "Consumidor balcão";
 
     private final ClienteRepository clienteRepository;
     private final LancamentoRepository lancamentoRepository;
@@ -136,6 +137,7 @@ public class ClienteService {
     @Transactional
     public ClienteResponse atualizar(Long id, ClienteRequest request) {
         Cliente cliente = encontrarOuLancar(id);
+        bloquearSeBalcao(cliente);
         validarDocumentoUnico(request.documento(), id, usuarioAutenticadoService.getUsuarioId());
         mapear(request, cliente);
         return ClienteResponse.de(clienteRepository.save(cliente));
@@ -144,6 +146,7 @@ public class ClienteService {
     @Transactional
     public void inativar(Long id) {
         Cliente cliente = encontrarOuLancar(id);
+        bloquearSeBalcao(cliente);
 
         Long usuarioId = usuarioAutenticadoService.getUsuarioId();
         BigDecimal saldo = lancamentoRepository.calcularSaldo(id, usuarioId);
@@ -153,6 +156,25 @@ public class ClienteService {
 
         cliente.setAtivo(false);
         clienteRepository.save(cliente);
+    }
+
+    @Transactional
+    public Cliente consumidorBalcao() {
+        Long usuarioId = usuarioAutenticadoService.getUsuarioId();
+        return clienteRepository.findByUsuarioIdAndBalcaoTrue(usuarioId)
+                .orElseGet(() -> {
+                    Cliente balcao = new Cliente(usuarioAutenticadoService.getUsuario());
+                    balcao.setNome(NOME_BALCAO);
+                    balcao.setBalcao(true);
+                    balcao.setAtivo(true);
+                    return clienteRepository.save(balcao);
+                });
+    }
+
+    private void bloquearSeBalcao(Cliente cliente) {
+        if (Boolean.TRUE.equals(cliente.getBalcao())) {
+            throw new RegraDeNegocioException("O consumidor balcão não pode ser alterado.");
+        }
     }
 
     public Cliente encontrarOuLancar(Long id) {
