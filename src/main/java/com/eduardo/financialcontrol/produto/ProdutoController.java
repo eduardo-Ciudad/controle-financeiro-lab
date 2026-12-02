@@ -1,7 +1,9 @@
 package com.eduardo.financialcontrol.produto;
 
+import com.eduardo.financialcontrol.produto.dto.ProdutoDetalheResponse;
 import com.eduardo.financialcontrol.produto.dto.ProdutoRequest;
 import com.eduardo.financialcontrol.produto.dto.ProdutoResponse;
+import com.eduardo.financialcontrol.produto.dto.ProdutosResumoResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -32,6 +34,25 @@ public class ProdutoController {
             @RequestParam(required = false) String nome,
             Pageable pageable) {
         return produtoService.listar(nome, pageable);
+    }
+
+    @GetMapping("/resumo")
+    public ProdutosResumoResponse resumo(
+            @RequestParam(required = false) String filtro,
+            @RequestParam(required = false) String busca,
+            Pageable pageable) {
+        return produtoService.resumo(filtro, busca, pageable);
+    }
+
+    @GetMapping("/{id}/resumo")
+    public ProdutoDetalheResponse detalhe(@PathVariable Long id) {
+        return produtoService.detalhe(id);
+    }
+
+    @PostMapping("/{id}/reativar")
+    public ResponseEntity<Void> reativar(@PathVariable Long id) {
+        produtoService.reativar(id);
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/{id}")
