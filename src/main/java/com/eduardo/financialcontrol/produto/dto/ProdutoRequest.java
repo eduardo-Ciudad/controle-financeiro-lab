@@ -11,5 +11,7 @@ public record ProdutoRequest(
         @NotBlank @Size(max = 160) String nome,
         @Size(max = 255) String descricao,
         @PositiveOrZero BigDecimal precoVenda,
-        @PositiveOrZero BigDecimal precoCusto
+        @PositiveOrZero BigDecimal precoCusto,
+        @PositiveOrZero BigDecimal estoqueMinimo,
+        @PositiveOrZero BigDecimal estoqueInicial
 ) {}
