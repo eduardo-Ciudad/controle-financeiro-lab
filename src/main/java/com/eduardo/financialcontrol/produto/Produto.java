@@ -36,6 +36,9 @@ public class Produto {
     @Column(name = "preco_custo", precision = 15, scale = 2)
     private BigDecimal precoCusto;
 
+    @Column(name = "estoque_minimo", precision = 15, scale = 3)
+    private BigDecimal estoqueMinimo;
+
     @Column(nullable = false)
     private Boolean ativo = true;
 
