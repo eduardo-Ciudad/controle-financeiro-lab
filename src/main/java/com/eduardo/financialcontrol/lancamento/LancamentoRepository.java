@@ -9,6 +9,7 @@ import com.eduardo.financialcontrol.saldo.TotalEmAberto;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -70,4 +71,31 @@ public interface LancamentoRepository extends JpaRepository<Lancamento, Long> {
         ) t
         """, nativeQuery = true)
     TotalEmAberto totalAReceber(@Param("usuarioId") Long usuarioId);
+
+    Page<Lancamento> findByClienteIdAndUsuarioIdOrderByDataCompetenciaDescIdDesc(
+            Long clienteId, Long usuarioId, Pageable pageable);
+
+    List<Lancamento> findByClienteIdAndUsuarioId(Long clienteId, Long usuarioId);
+
+    @Query(value = """
+        SELECT COALESCE(SUM(CASE WHEN t.natureza = 'DEBITO' THEN t.valor ELSE -t.valor END), 0)
+        FROM (
+            SELECT l.natureza, l.valor
+            FROM lancamentos l
+            WHERE l.cliente_id = :clienteId
+            AND l.usuario_id = :usuarioId
+            ORDER BY l.data_competencia DESC, l.id DESC
+            LIMIT :quantidade
+        ) t
+        """, nativeQuery = true)
+    BigDecimal somaDosMaisRecentes(@Param("clienteId") Long clienteId,
+                                   @Param("usuarioId") Long usuarioId,
+                                   @Param("quantidade") int quantidade);
+
+    @Query("""
+        SELECT l.estornoDe.id FROM Lancamento l
+        WHERE l.estornoDe.id IN :ids
+        AND l.usuario.id = :usuarioId
+        """)
+    List<Long> idsEstornados(@Param("ids") Collection<Long> ids, @Param("usuarioId") Long usuarioId);
 }

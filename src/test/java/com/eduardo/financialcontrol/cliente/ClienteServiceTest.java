@@ -3,6 +3,11 @@ package com.eduardo.financialcontrol.cliente;
 import com.eduardo.financialcontrol.auth.Usuario;
 import com.eduardo.financialcontrol.cliente.dto.ClienteRequest;
 import com.eduardo.financialcontrol.cliente.dto.ClienteResponse;
+import com.eduardo.financialcontrol.cliente.dto.ClienteResumoResponse;
+import com.eduardo.financialcontrol.cliente.dto.ContagemClientesResponse;
+import com.eduardo.financialcontrol.lancamento.Categoria;
+import com.eduardo.financialcontrol.lancamento.FormaPagamento;
+import com.eduardo.financialcontrol.saldo.SituacaoSaldo;
 import com.eduardo.financialcontrol.lancamento.LancamentoRepository;
 import com.eduardo.financialcontrol.security.UsuarioAutenticadoService;
 import com.eduardo.financialcontrol.shared.exception.RecursoNaoEncontradoException;
@@ -13,9 +18,14 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -105,6 +115,96 @@ class ClienteServiceTest {
         // Act & Assert
         assertThatThrownBy(() -> clienteService.inativar(1L))
                 .isInstanceOf(RegraDeNegocioException.class);
+    }
+
+    @Test
+    void resumo_situacaoVemDoSaldoEUltimaMovimentacaoViraEnum() {
+        // Arrange
+        PageRequest pageable = PageRequest.of(0, 20);
+        when(clienteRepository.buscarResumo(1L, true, "TODOS", "", pageable)).thenReturn(new PageImpl<>(List.of(
+                linha(1L, "Carlos", "1290.00", LocalDate.of(2026, 12, 1), "PAGAMENTO", "PIX"),
+                linha(2L, "Patrícia", "-60.00", LocalDate.of(2026, 11, 18), "PAGAMENTO", "DINHEIRO"),
+                linha(3L, "Ana", "0.00", null, null, null)), pageable, 3));
+
+        // Act
+        Page<ClienteResumoResponse> page = clienteService.resumo(null, null, pageable);
+
+        // Assert
+        assertThat(page.getContent()).extracting(ClienteResumoResponse::situacao)
+                .containsExactly(SituacaoSaldo.DEVEDOR, SituacaoSaldo.CREDOR, SituacaoSaldo.QUITADO);
+        assertThat(page.getContent().get(0).ultimaCategoria()).isEqualTo(Categoria.PAGAMENTO);
+        assertThat(page.getContent().get(0).ultimaForma()).isEqualTo(FormaPagamento.PIX);
+        assertThat(page.getContent().get(2).ultimaData()).isNull();
+        assertThat(page.getContent().get(2).ultimaCategoria()).isNull();
+        assertThat(page.getContent().get(2).ultimaForma()).isNull();
+    }
+
+    @Test
+    void resumo_situacaoInvalida_lancaRegraDeNegocioSemConsultar() {
+        // Act + Assert
+        assertThatThrownBy(() -> clienteService.resumo("ATRASADOS", null, PageRequest.of(0, 20)))
+                .isInstanceOf(RegraDeNegocioException.class)
+                .hasMessage("Situação inválida: ATRASADOS");
+        verifyNoInteractions(clienteRepository);
+    }
+
+    @Test
+    void resumo_inativos_buscaInativosSemFiltroDeSaldo() {
+        // Arrange
+        PageRequest pageable = PageRequest.of(0, 20);
+        when(clienteRepository.buscarResumo(1L, false, "TODOS", "", pageable)).thenReturn(Page.empty(pageable));
+
+        // Act
+        clienteService.resumo("inativos", null, pageable);
+
+        // Assert
+        verify(clienteRepository).buscarResumo(1L, false, "TODOS", "", pageable);
+    }
+
+    @Test
+    void resumo_devendoComBusca_repassaFiltroEBuscaAparada() {
+        // Arrange
+        PageRequest pageable = PageRequest.of(2, 10);
+        when(clienteRepository.buscarResumo(1L, true, "DEVENDO", "Ana", pageable)).thenReturn(Page.empty(pageable));
+
+        // Act
+        clienteService.resumo("DEVENDO", "  Ana  ", pageable);
+
+        // Assert
+        verify(clienteRepository).buscarResumo(1L, true, "DEVENDO", "Ana", pageable);
+    }
+
+    @Test
+    void contagem_mapeiaValoresENuloViraZero() {
+        // Arrange
+        when(clienteRepository.contarPorSituacao(1L)).thenReturn(new ContagemClientesView() {
+            @Override public Long getTodos() { return 24L; }
+            @Override public Long getDevendo() { return 4L; }
+            @Override public Long getCredito() { return null; }
+            @Override public Long getInativos() { return 2L; }
+        });
+
+        // Act
+        ContagemClientesResponse contagem = clienteService.contagem();
+
+        // Assert
+        assertThat(contagem.todos()).isEqualTo(24L);
+        assertThat(contagem.devendo()).isEqualTo(4L);
+        assertThat(contagem.credito()).isZero();
+        assertThat(contagem.inativos()).isEqualTo(2L);
+    }
+
+    private ClienteResumoView linha(Long id, String nome, String saldo, LocalDate data, String categoria, String forma) {
+        return new ClienteResumoView() {
+            @Override public Long getId() { return id; }
+            @Override public String getNome() { return nome; }
+            @Override public String getTelefone() { return null; }
+            @Override public Boolean getAtivo() { return true; }
+            @Override public BigDecimal getSaldo() { return new BigDecimal(saldo); }
+            @Override public LocalDate getUltimaData() { return data; }
+            @Override public String getUltimaCategoria() { return categoria; }
+            @Override public String getUltimaForma() { return forma; }
+        };
     }
 
     private Cliente clienteComId(Long id, String nome) {

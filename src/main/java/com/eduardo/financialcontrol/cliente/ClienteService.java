@@ -2,21 +2,31 @@ package com.eduardo.financialcontrol.cliente;
 
 import com.eduardo.financialcontrol.cliente.dto.ClienteRequest;
 import com.eduardo.financialcontrol.cliente.dto.ClienteResponse;
+import com.eduardo.financialcontrol.cliente.dto.ClienteResumoResponse;
+import com.eduardo.financialcontrol.cliente.dto.ContagemClientesResponse;
+import com.eduardo.financialcontrol.lancamento.Categoria;
+import com.eduardo.financialcontrol.lancamento.FormaPagamento;
 import com.eduardo.financialcontrol.lancamento.LancamentoRepository;
+import com.eduardo.financialcontrol.saldo.SituacaoSaldo;
 import com.eduardo.financialcontrol.security.UsuarioAutenticadoService;
 import com.eduardo.financialcontrol.shared.exception.RecursoNaoEncontradoException;
 import com.eduardo.financialcontrol.shared.exception.RegraDeNegocioException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.Locale;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
 public class ClienteService {
+
+    private static final Set<String> SITUACOES = Set.of("TODOS", "DEVENDO", "CREDITO", "INATIVOS");
 
     private final ClienteRepository clienteRepository;
     private final LancamentoRepository lancamentoRepository;
@@ -66,6 +76,56 @@ public class ClienteService {
         }
 
         return page.map(ClienteResponse::de);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<ClienteResumoResponse> resumo(String situacao, String busca, Pageable pageable) {
+        String filtro = situacao == null || situacao.isBlank() ? "TODOS" : situacao.trim().toUpperCase(Locale.ROOT);
+        if (!SITUACOES.contains(filtro)) {
+            throw new RegraDeNegocioException("Situação inválida: " + situacao);
+        }
+
+        boolean inativos = filtro.equals("INATIVOS");
+        String termo = busca == null ? "" : busca.trim();
+        Pageable pagina = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize());
+
+        return clienteRepository
+                .buscarResumo(usuarioAutenticadoService.getUsuarioId(), !inativos,
+                        inativos ? "TODOS" : filtro, termo, pagina)
+                .map(ClienteService::toResumo);
+    }
+
+    @Transactional(readOnly = true)
+    public ContagemClientesResponse contagem() {
+        ContagemClientesView view = clienteRepository.contarPorSituacao(usuarioAutenticadoService.getUsuarioId());
+        if (view == null) {
+            return new ContagemClientesResponse(0, 0, 0, 0);
+        }
+        return new ContagemClientesResponse(
+                zeroSeNulo(view.getTodos()),
+                zeroSeNulo(view.getDevendo()),
+                zeroSeNulo(view.getCredito()),
+                zeroSeNulo(view.getInativos())
+        );
+    }
+
+    private static ClienteResumoResponse toResumo(ClienteResumoView view) {
+        BigDecimal saldo = view.getSaldo() == null ? BigDecimal.ZERO : view.getSaldo();
+        return new ClienteResumoResponse(
+                view.getId(),
+                view.getNome(),
+                view.getTelefone(),
+                Boolean.TRUE.equals(view.getAtivo()),
+                saldo,
+                SituacaoSaldo.de(saldo),
+                view.getUltimaData(),
+                view.getUltimaCategoria() == null ? null : Categoria.valueOf(view.getUltimaCategoria()),
+                view.getUltimaForma() == null ? null : FormaPagamento.valueOf(view.getUltimaForma())
+        );
+    }
+
+    private static long zeroSeNulo(Long valor) {
+        return valor == null ? 0L : valor;
     }
 
     @Transactional(readOnly = true)

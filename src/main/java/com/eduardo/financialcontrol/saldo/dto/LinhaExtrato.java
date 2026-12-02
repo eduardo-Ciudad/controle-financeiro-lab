@@ -18,5 +18,6 @@ public record LinhaExtrato(
         LocalDate dataCompetencia,
         String descricao,
         FormaPagamento formaPagamento,
-        OffsetDateTime criadoEm
+        OffsetDateTime criadoEm,
+        boolean estornado
 ) {}

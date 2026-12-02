@@ -2,6 +2,8 @@ package com.eduardo.financialcontrol.cliente;
 
 import com.eduardo.financialcontrol.cliente.dto.ClienteRequest;
 import com.eduardo.financialcontrol.cliente.dto.ClienteResponse;
+import com.eduardo.financialcontrol.cliente.dto.ClienteResumoResponse;
+import com.eduardo.financialcontrol.cliente.dto.ContagemClientesResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -33,6 +35,19 @@ public class ClienteController {
             @RequestParam(required = false) Boolean comDivida,
             Pageable pageable) {
         return clienteService.listar(nome, comDivida, pageable);
+    }
+
+    @GetMapping("/resumo")
+    public Page<ClienteResumoResponse> resumo(
+            @RequestParam(required = false) String situacao,
+            @RequestParam(required = false) String busca,
+            Pageable pageable) {
+        return clienteService.resumo(situacao, busca, pageable);
+    }
+
+    @GetMapping("/contagem")
+    public ContagemClientesResponse contagem() {
+        return clienteService.contagem();
     }
 
     @GetMapping("/{id}")

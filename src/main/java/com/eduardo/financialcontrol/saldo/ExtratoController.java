@@ -1,6 +1,7 @@
 package com.eduardo.financialcontrol.saldo;
 
 import com.eduardo.financialcontrol.saldo.dto.LinhaExtrato;
+import com.eduardo.financialcontrol.saldo.dto.ResumoClienteResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -19,5 +20,10 @@ public class ExtratoController {
     @GetMapping("/{id}/extrato")
     public Page<LinhaExtrato> extrato(@PathVariable Long id, Pageable pageable) {
         return saldoService.extrato(id, pageable);
+    }
+
+    @GetMapping("/{id}/resumo")
+    public ResumoClienteResponse resumo(@PathVariable Long id) {
+        return saldoService.resumoCliente(id);
     }
 }

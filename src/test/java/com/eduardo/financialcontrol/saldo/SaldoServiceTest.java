@@ -9,6 +9,8 @@ import com.eduardo.financialcontrol.lancamento.Categoria;
 import com.eduardo.financialcontrol.lancamento.Lancamento;
 import com.eduardo.financialcontrol.lancamento.LancamentoRepository;
 import com.eduardo.financialcontrol.lancamento.Natureza;
+import com.eduardo.financialcontrol.saldo.dto.LinhaExtrato;
+import com.eduardo.financialcontrol.saldo.dto.ResumoClienteResponse;
 import com.eduardo.financialcontrol.saldo.dto.ResumoDashboard;
 import com.eduardo.financialcontrol.saldo.dto.ResumoMensalResponse;
 import com.eduardo.financialcontrol.saldo.dto.ResumoMesResponse;
@@ -120,25 +122,104 @@ class SaldoServiceTest {
     }
 
     @Test
-    void extrato_calculaSaldoAcumulado() {
+    void extrato_primeiraPagina_primeiraLinhaMostraSaldoAtual() {
         // Arrange
-        Cliente cliente = clienteComId(1L, "João");
-        when(clienteService.encontrarOuLancar(1L)).thenReturn(cliente);
-
-        Lancamento compra = lancamento(1L, cliente, Natureza.DEBITO, Categoria.COMPRA, "20000.00");
-        Lancamento pagamento = lancamento(2L, cliente, Natureza.CREDITO, Categoria.PAGAMENTO, "10000.00");
-
-        PageRequest pageable = PageRequest.of(0, 10);
-        when(lancamentoRepository.findByClienteIdAndUsuarioIdOrderByDataCompetenciaAscIdAsc(1L, 1L, pageable))
-                .thenReturn(new PageImpl<>(List.of(compra, pagamento)));
+        Cliente cliente = clienteComId(1L, "Mariana");
+        Lancamento compra = lancamento(8L, cliente, Natureza.DEBITO, Categoria.COMPRA, "209.70");
+        Lancamento pagamento = lancamento(7L, cliente, Natureza.CREDITO, Categoria.PAGAMENTO, "300.00");
+        PageRequest pageable = PageRequest.of(0, 2);
+        when(lancamentoRepository.calcularSaldo(1L, 1L)).thenReturn(new BigDecimal("842.50"));
+        when(lancamentoRepository.findByClienteIdAndUsuarioIdOrderByDataCompetenciaDescIdDesc(1L, 1L, pageable))
+                .thenReturn(new PageImpl<>(List.of(compra, pagamento), pageable, 5));
 
         // Act
         var page = saldoService.extrato(1L, pageable);
 
         // Assert
-        assertThat(page.getContent()).hasSize(2);
-        assertThat(page.getContent().get(0).saldoAcumulado()).isEqualByComparingTo("20000.00");
-        assertThat(page.getContent().get(1).saldoAcumulado()).isEqualByComparingTo("10000.00");
+        assertThat(page.getContent()).extracting(LinhaExtrato::id).containsExactly(8L, 7L);
+        assertThat(page.getContent().get(0).saldoAcumulado()).isEqualByComparingTo("842.50");
+        assertThat(page.getContent().get(1).saldoAcumulado()).isEqualByComparingTo("632.80");
+        assertThat(page.getTotalElements()).isEqualTo(5);
+        verify(lancamentoRepository, never()).somaDosMaisRecentes(anyLong(), anyLong(), anyInt());
+    }
+
+    @Test
+    void extrato_segundaPagina_descontaLancamentosDasPaginasAnteriores() {
+        // Arrange
+        Cliente cliente = clienteComId(1L, "Mariana");
+        Lancamento compraAntiga = lancamento(6L, cliente, Natureza.DEBITO, Categoria.COMPRA, "139.90");
+        PageRequest pageable = PageRequest.of(1, 2);
+        when(lancamentoRepository.calcularSaldo(1L, 1L)).thenReturn(new BigDecimal("842.50"));
+        when(lancamentoRepository.somaDosMaisRecentes(1L, 1L, 2)).thenReturn(new BigDecimal("-90.30"));
+        when(lancamentoRepository.findByClienteIdAndUsuarioIdOrderByDataCompetenciaDescIdDesc(1L, 1L, pageable))
+                .thenReturn(new PageImpl<>(List.of(compraAntiga), pageable, 3));
+
+        // Act
+        var page = saldoService.extrato(1L, pageable);
+
+        // Assert
+        assertThat(page.getContent().get(0).saldoAcumulado()).isEqualByComparingTo("932.80");
+    }
+
+    @Test
+    void extrato_marcaSoOLancamentoQueFoiEstornado() {
+        // Arrange
+        Cliente cliente = clienteComId(1L, "Mariana");
+        Lancamento compra = lancamento(5L, cliente, Natureza.DEBITO, Categoria.COMPRA, "59.90");
+        Lancamento estorno = lancamento(6L, cliente, Natureza.CREDITO, Categoria.ESTORNO, "59.90");
+        estorno.setEstornoDe(compra);
+        PageRequest pageable = PageRequest.of(0, 10);
+        when(lancamentoRepository.calcularSaldo(1L, 1L)).thenReturn(BigDecimal.ZERO);
+        when(lancamentoRepository.findByClienteIdAndUsuarioIdOrderByDataCompetenciaDescIdDesc(1L, 1L, pageable))
+                .thenReturn(new PageImpl<>(List.of(estorno, compra), pageable, 2));
+        when(lancamentoRepository.idsEstornados(List.of(6L, 5L), 1L)).thenReturn(List.of(5L));
+
+        // Act
+        var page = saldoService.extrato(1L, pageable);
+
+        // Assert
+        assertThat(page.getContent().get(0).estornado()).isFalse();
+        assertThat(page.getContent().get(1).estornado()).isTrue();
+    }
+
+    @Test
+    void extrato_paginaVazia_naoConsultaEstornados() {
+        // Arrange
+        PageRequest pageable = PageRequest.of(0, 10);
+        when(lancamentoRepository.calcularSaldo(1L, 1L)).thenReturn(BigDecimal.ZERO);
+        when(lancamentoRepository.findByClienteIdAndUsuarioIdOrderByDataCompetenciaDescIdDesc(1L, 1L, pageable))
+                .thenReturn(new PageImpl<>(List.of(), pageable, 0));
+
+        // Act
+        var page = saldoService.extrato(1L, pageable);
+
+        // Assert
+        assertThat(page.getContent()).isEmpty();
+        verify(lancamentoRepository, never()).idsEstornados(any(), anyLong());
+    }
+
+    @Test
+    void resumoCliente_montaSaldoSituacaoETotais() {
+        // Arrange
+        Cliente cliente = clienteComId(1L, "Mariana");
+        Lancamento compra = lancamento(1L, cliente, Natureza.DEBITO, Categoria.COMPRA, "500.00");
+        compra.setDataCompetencia(LocalDate.of(2026, 11, 1));
+        Lancamento pagamento = lancamento(2L, cliente, Natureza.CREDITO, Categoria.PAGAMENTO, "200.00");
+        pagamento.setDataCompetencia(LocalDate.of(2026, 11, 10));
+        when(clienteService.encontrarOuLancar(1L)).thenReturn(cliente);
+        when(lancamentoRepository.findByClienteIdAndUsuarioId(1L, 1L)).thenReturn(List.of(compra, pagamento));
+        when(lancamentoRepository.calcularSaldo(1L, 1L)).thenReturn(new BigDecimal("300.00"));
+
+        // Act
+        ResumoClienteResponse resumo = saldoService.resumoCliente(1L);
+
+        // Assert
+        assertThat(resumo.saldo()).isEqualByComparingTo("300.00");
+        assertThat(resumo.situacao()).isEqualTo(SituacaoSaldo.DEVEDOR);
+        assertThat(resumo.comprouTotal()).isEqualByComparingTo("500.00");
+        assertThat(resumo.pagouTotal()).isEqualByComparingTo("200.00");
+        assertThat(resumo.ultimoPagamentoData()).isEqualTo(LocalDate.of(2026, 11, 10));
+        assertThat(resumo.compradoDesdeUltimoPagamento()).isEqualByComparingTo("0.00");
     }
 
     @Test

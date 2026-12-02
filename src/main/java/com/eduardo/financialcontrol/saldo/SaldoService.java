@@ -23,7 +23,9 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class SaldoService {
@@ -47,23 +49,57 @@ public class SaldoService {
         Long usuarioId = usuarioAutenticadoService.getUsuarioId();
         clienteService.encontrarOuLancar(clienteId);
         Page<Lancamento> page = lancamentoRepository
-                .findByClienteIdAndUsuarioIdOrderByDataCompetenciaAscIdAsc(clienteId, usuarioId, pageable);
+                .findByClienteIdAndUsuarioIdOrderByDataCompetenciaDescIdDesc(clienteId, usuarioId, pageable);
 
-        BigDecimal acumulado = BigDecimal.ZERO;
+        BigDecimal saldoAtual = lancamentoRepository.calcularSaldo(clienteId, usuarioId);
+        BigDecimal maisRecentes = pageable.getOffset() > 0
+                ? lancamentoRepository.somaDosMaisRecentes(clienteId, usuarioId, (int) pageable.getOffset())
+                : BigDecimal.ZERO;
+
+        List<Long> ids = page.getContent().stream().map(Lancamento::getId).toList();
+        Set<Long> estornados = ids.isEmpty()
+                ? Set.of()
+                : new HashSet<>(lancamentoRepository.idsEstornados(ids, usuarioId));
+
+        BigDecimal saldo = valorOuZero(saldoAtual).subtract(valorOuZero(maisRecentes));
         List<LinhaExtrato> linhas = new ArrayList<>();
         for (Lancamento l : page.getContent()) {
-            if (l.getNatureza() == Natureza.DEBITO) {
-                acumulado = acumulado.add(l.getValor());
-            } else {
-                acumulado = acumulado.subtract(l.getValor());
-            }
             linhas.add(new LinhaExtrato(
                     l.getId(), l.getNatureza(), l.getCategoria(),
-                    l.getValor(), acumulado, l.getDataCompetencia(),
-                    l.getDescricao(), l.getFormaPagamento(), l.getCriadoEm()
+                    l.getValor(), saldo, l.getDataCompetencia(),
+                    l.getDescricao(), l.getFormaPagamento(), l.getCriadoEm(),
+                    estornados.contains(l.getId())
             ));
+            saldo = l.getNatureza() == Natureza.DEBITO
+                    ? saldo.subtract(l.getValor())
+                    : saldo.add(l.getValor());
         }
         return new PageImpl<>(linhas, pageable, page.getTotalElements());
+    }
+
+    @Transactional(readOnly = true)
+    public ResumoClienteResponse resumoCliente(Long clienteId) {
+        Long usuarioId = usuarioAutenticadoService.getUsuarioId();
+        clienteService.encontrarOuLancar(clienteId);
+
+        BigDecimal saldo = valorOuZero(lancamentoRepository.calcularSaldo(clienteId, usuarioId));
+        ResumoCliente resumo = ResumoCliente.calcular(
+                lancamentoRepository.findByClienteIdAndUsuarioId(clienteId, usuarioId));
+
+        return new ResumoClienteResponse(
+                saldo,
+                SituacaoSaldo.de(saldo),
+                resumo.comprouTotal(),
+                resumo.pagouTotal(),
+                resumo.estornadoTotal(),
+                resumo.ultimoPagamentoData(),
+                resumo.ultimoPagamentoValor(),
+                resumo.compradoDesdeUltimoPagamento()
+        );
+    }
+
+    private static BigDecimal valorOuZero(BigDecimal valor) {
+        return valor == null ? BigDecimal.ZERO : valor;
     }
 
     @Transactional(readOnly = true)
