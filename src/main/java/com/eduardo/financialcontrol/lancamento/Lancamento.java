@@ -55,6 +55,10 @@ public class Lancamento {
     @JoinColumn(name = "estorno_de_id")
     private Lancamento estornoDe;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "venda_id")
+    private Lancamento venda;
+
     @Column(name = "criado_em", nullable = false, updatable = false)
     private OffsetDateTime criadoEm = OffsetDateTime.now();
 
