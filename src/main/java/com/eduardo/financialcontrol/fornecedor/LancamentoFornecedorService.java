@@ -23,6 +23,7 @@ import com.eduardo.financialcontrol.shared.exception.RegraDeNegocioException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,12 +31,18 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 public class LancamentoFornecedorService {
+
+    private static final ZoneId FUSO_PADRAO = ZoneId.of("America/Sao_Paulo");
 
     private final LancamentoFornecedorRepository lancamentoFornecedorRepository;
     private final FornecedorService fornecedorService;
@@ -71,6 +78,17 @@ public class LancamentoFornecedorService {
             ItemCompraFornecedorRequest item = request.itens().get(i);
             estoqueService.registrarEntradaFornecedor(produto, item.quantidade(), item.custoUnitario(),
                     OrigemMovimentacao.COMPRA, lancamento.getId(), request.dataCompetencia());
+            if (request.deveAtualizarCusto()) {
+                produto.setPrecoCusto(item.custoUnitario().setScale(2, RoundingMode.HALF_UP));
+            }
+        }
+
+        if (request.pagoNaHora()) {
+            LancamentoFornecedor pagamento = novoLancamento(fornecedor, Natureza.CREDITO, Categoria.PAGAMENTO,
+                    valorTotal, request.dataCompetencia(), "Pagamento da compra #" + lancamento.getId());
+            pagamento.setFormaPagamento(request.formaPagamento());
+            pagamento.setCompra(lancamento);
+            lancamentoFornecedorRepository.save(pagamento);
         }
 
         return montarResponse(lancamento);
@@ -103,8 +121,7 @@ public class LancamentoFornecedorService {
             throw new RegraDeNegocioException("Lançamento já foi estornado.");
         }
 
-        Natureza naturezaOposta = original.getNatureza() == Natureza.DEBITO ? Natureza.CREDITO : Natureza.DEBITO;
-        LocalDate dataCompetencia = request.dataCompetencia() != null ? request.dataCompetencia() : LocalDate.now();
+        LocalDate dataCompetencia = request.dataCompetencia() != null ? request.dataCompetencia() : hoje();
 
         List<MovimentacaoEstoque> itensOriginais = original.getCategoria() == Categoria.COMPRA
                 ? movimentacaoEstoqueRepository.buscarItensCompra(original.getId(), usuarioId)
@@ -118,19 +135,20 @@ public class LancamentoFornecedorService {
             }
         }
 
-        LancamentoFornecedor estorno = new LancamentoFornecedor(usuarioAutenticadoService.getUsuario());
-        estorno.setFornecedor(original.getFornecedor());
-        estorno.setNatureza(naturezaOposta);
-        estorno.setCategoria(Categoria.ESTORNO);
-        estorno.setValor(original.getValor());
-        estorno.setDataCompetencia(dataCompetencia);
-        estorno.setDescricao(request.descricao() != null ? request.descricao() : "Estorno de lançamento #" + original.getId());
-        estorno.setEstornoDe(original);
-        estorno = lancamentoFornecedorRepository.save(estorno);
+        LancamentoFornecedor estorno = criarEstorno(original, dataCompetencia,
+                request.descricao() != null ? request.descricao() : "Estorno de lançamento #" + original.getId());
 
         for (MovimentacaoEstoque item : itensOriginais) {
             estoqueService.registrarSaidaFornecedor(item.getProduto(), item.getQuantidade(), item.getPrecoUnitario(),
                     OrigemMovimentacao.ESTORNO, estorno.getId(), dataCompetencia);
+        }
+
+        if (original.getCategoria() == Categoria.COMPRA) {
+            lancamentoFornecedorRepository.findByCompraIdAndUsuarioId(original.getId(), usuarioId)
+                    .filter(pagamento -> lancamentoFornecedorRepository
+                            .findByEstornoDeAndUsuarioId(pagamento, usuarioId).isEmpty())
+                    .ifPresent(pagamento -> criarEstorno(pagamento, dataCompetencia,
+                            "Estorno do pagamento da compra #" + original.getId()));
         }
 
         return montarResponse(estorno);
@@ -153,27 +171,29 @@ public class LancamentoFornecedorService {
     }
 
     @Transactional(readOnly = true)
-    public Page<LinhaExtratoFornecedor> extrato(Long fornecedorId, Pageable pageable) {
-        fornecedorService.encontrarOuLancar(fornecedorId);
-        Page<LancamentoFornecedor> page = lancamentoFornecedorRepository
-                .findByFornecedorIdAndUsuarioIdOrderByDataCompetenciaAscIdAsc(
-                        fornecedorId, usuarioAutenticadoService.getUsuarioId(), pageable);
+    public Page<LinhaExtratoFornecedor> extrato(Long fornecedorId, String tipo, Pageable pageable) {
+        Long usuarioId = usuarioAutenticadoService.getUsuarioId();
+        fornecedorService.encontrarIncluindoInativo(fornecedorId);
+        String tipoValido = ExtratoFornecedor.tipo(tipo);
+        Pageable semOrdem = pageable.isPaged()
+                ? PageRequest.of(pageable.getPageNumber(), pageable.getPageSize())
+                : Pageable.unpaged();
 
-        BigDecimal acumulado = BigDecimal.ZERO;
-        List<LinhaExtratoFornecedor> linhas = new ArrayList<>();
-        for (LancamentoFornecedor l : page.getContent()) {
-            if (l.getNatureza() == Natureza.DEBITO) {
-                acumulado = acumulado.add(l.getValor());
-            } else {
-                acumulado = acumulado.subtract(l.getValor());
-            }
-            linhas.add(new LinhaExtratoFornecedor(
-                    l.getId(), l.getNatureza(), l.getCategoria(),
-                    l.getValor(), acumulado, l.getDataCompetencia(),
-                    l.getDescricao(), l.getFormaPagamento(), l.getCriadoEm()
-            ));
+        Page<ExtratoFornecedorPosicaoView> posicoes = lancamentoFornecedorRepository
+                .buscarExtrato(fornecedorId, usuarioId, tipoValido, semOrdem);
+        List<Long> ids = posicoes.getContent().stream().map(ExtratoFornecedorPosicaoView::getId).toList();
+        if (ids.isEmpty()) {
+            return new PageImpl<>(List.of(), semOrdem, posicoes.getTotalElements());
         }
-        return new PageImpl<>(linhas, pageable, page.getTotalElements());
+
+        Map<Long, LancamentoFornecedor> lancamentos = lancamentoFornecedorRepository.findAllById(ids).stream()
+                .collect(Collectors.toMap(LancamentoFornecedor::getId, Function.identity()));
+        Map<Long, String> itens = ExtratoFornecedor.itensPorCompra(
+                movimentacaoEstoqueRepository.buscarItensDasCompras(ids, usuarioId));
+        BigDecimal saldoAtual = lancamentoFornecedorRepository.calcularSaldoAPagar(fornecedorId, usuarioId);
+
+        List<LinhaExtratoFornecedor> linhas = ExtratoFornecedor.montar(posicoes.getContent(), lancamentos, itens, saldoAtual);
+        return new PageImpl<>(linhas, semOrdem, posicoes.getTotalElements());
     }
 
     @Transactional(readOnly = true)
@@ -182,6 +202,30 @@ public class LancamentoFornecedorService {
                 lancamentoFornecedorRepository.findByIdAndUsuarioId(id, usuarioAutenticadoService.getUsuarioId())
                         .orElseThrow(() -> new RecursoNaoEncontradoException("Lançamento de fornecedor não encontrado: " + id))
         );
+    }
+
+    private LancamentoFornecedor criarEstorno(LancamentoFornecedor original, LocalDate dataCompetencia, String descricao) {
+        Natureza naturezaOposta = original.getNatureza() == Natureza.DEBITO ? Natureza.CREDITO : Natureza.DEBITO;
+        LancamentoFornecedor estorno = novoLancamento(original.getFornecedor(), naturezaOposta, Categoria.ESTORNO,
+                original.getValor(), dataCompetencia, descricao);
+        estorno.setEstornoDe(original);
+        return lancamentoFornecedorRepository.save(estorno);
+    }
+
+    private LancamentoFornecedor novoLancamento(Fornecedor fornecedor, Natureza natureza, Categoria categoria,
+                                                BigDecimal valor, LocalDate dataCompetencia, String descricao) {
+        LancamentoFornecedor lancamento = new LancamentoFornecedor(usuarioAutenticadoService.getUsuario());
+        lancamento.setFornecedor(fornecedor);
+        lancamento.setNatureza(natureza);
+        lancamento.setCategoria(categoria);
+        lancamento.setValor(valor);
+        lancamento.setDataCompetencia(dataCompetencia);
+        lancamento.setDescricao(descricao);
+        return lancamento;
+    }
+
+    private LocalDate hoje() {
+        return LocalDate.now(FUSO_PADRAO);
     }
 
     private LancamentoFornecedorResponse montarResponse(LancamentoFornecedor lancamento) {

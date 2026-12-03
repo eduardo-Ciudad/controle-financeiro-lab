@@ -101,6 +101,29 @@ public interface MovimentacaoEstoqueRepository extends JpaRepository<Movimentaca
                              @Param("usuarioId") Long usuarioId,
                              @Param("desde") LocalDate desde);
 
+    @Query("""
+            SELECT m FROM MovimentacaoEstoque m
+            JOIN FETCH m.produto
+            WHERE m.lancamentoFornecedorId IN :lancamentoFornecedorIds
+              AND m.origem = com.eduardo.financialcontrol.estoque.OrigemMovimentacao.COMPRA
+              AND m.usuario.id = :usuarioId
+            ORDER BY m.id
+            """)
+    List<MovimentacaoEstoque> buscarItensDasCompras(@Param("lancamentoFornecedorIds") Collection<Long> lancamentoFornecedorIds,
+                                                    @Param("usuarioId") Long usuarioId);
+
+    @Query(value = """
+            SELECT COALESCE(SUM(CASE WHEN m.origem = 'COMPRA' THEN m.quantidade ELSE -m.quantidade END), 0)
+            FROM movimentacao_estoque m
+            WHERE m.usuario_id = :usuarioId
+              AND m.lancamento_fornecedor_id IS NOT NULL
+              AND m.origem IN ('COMPRA', 'ESTORNO')
+              AND m.data_competencia BETWEEN :de AND :ate
+            """, nativeQuery = true)
+    BigDecimal itensCompradosNoPeriodo(@Param("usuarioId") Long usuarioId,
+                                       @Param("de") LocalDate de,
+                                       @Param("ate") LocalDate ate);
+
     List<MovimentacaoEstoque> findByLancamentoClienteIdAndUsuarioId(Long lancamentoClienteId, Long usuarioId);
 
     @Query("""

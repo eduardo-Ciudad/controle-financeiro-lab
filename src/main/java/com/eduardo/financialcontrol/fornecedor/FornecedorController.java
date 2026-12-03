@@ -1,7 +1,9 @@
 package com.eduardo.financialcontrol.fornecedor;
 
+import com.eduardo.financialcontrol.fornecedor.dto.FornecedorDetalheResponse;
 import com.eduardo.financialcontrol.fornecedor.dto.FornecedorRequest;
 import com.eduardo.financialcontrol.fornecedor.dto.FornecedorResponse;
+import com.eduardo.financialcontrol.fornecedor.dto.FornecedoresResumoResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -32,6 +34,25 @@ public class FornecedorController {
             @RequestParam(required = false) String nome,
             Pageable pageable) {
         return fornecedorService.listar(nome, pageable);
+    }
+
+    @GetMapping("/resumo")
+    public FornecedoresResumoResponse resumo(
+            @RequestParam(required = false) String filtro,
+            @RequestParam(required = false) String busca,
+            Pageable pageable) {
+        return fornecedorService.resumo(filtro, busca, pageable);
+    }
+
+    @GetMapping("/{id}/resumo")
+    public FornecedorDetalheResponse detalhe(@PathVariable Long id) {
+        return fornecedorService.detalhe(id);
+    }
+
+    @PostMapping("/{id}/reativar")
+    public ResponseEntity<Void> reativar(@PathVariable Long id) {
+        fornecedorService.reativar(id);
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/{id}")

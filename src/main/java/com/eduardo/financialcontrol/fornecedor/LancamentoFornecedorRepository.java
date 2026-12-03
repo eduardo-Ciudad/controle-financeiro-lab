@@ -30,8 +30,59 @@ public interface LancamentoFornecedorRepository extends JpaRepository<Lancamento
             """)
     BigDecimal calcularSaldoAPagar(@Param("fornecedorId") Long fornecedorId, @Param("usuarioId") Long usuarioId);
 
-    Page<LancamentoFornecedor> findByFornecedorIdAndUsuarioIdOrderByDataCompetenciaAscIdAsc(
-            Long fornecedorId, Long usuarioId, Pageable pageable);
+    List<LancamentoFornecedor> findByFornecedorIdAndUsuarioId(Long fornecedorId, Long usuarioId);
+
+    Optional<LancamentoFornecedor> findByCompraIdAndUsuarioId(Long compraId, Long usuarioId);
+
+    @Query("""
+            SELECT l FROM LancamentoFornecedor l
+            LEFT JOIN FETCH l.estornoDe
+            WHERE l.usuario.id = :usuarioId
+              AND l.dataCompetencia BETWEEN :de AND :ate
+            """)
+    List<LancamentoFornecedor> buscarDoPeriodo(@Param("usuarioId") Long usuarioId,
+                                               @Param("de") LocalDate de,
+                                               @Param("ate") LocalDate ate);
+
+    @Query(value = """
+            SELECT t.id AS "id",
+                   t.mais_recentes AS "maisRecentes",
+                   t.estornado AS "estornado",
+                   t.categoria_original AS "categoriaOriginal"
+            FROM (
+                SELECT l.id,
+                       l.data_competencia,
+                       l.categoria,
+                       o.categoria AS categoria_original,
+                       COALESCE(SUM(CASE WHEN l.natureza = 'DEBITO' THEN l.valor ELSE -l.valor END)
+                                OVER (ORDER BY l.data_competencia DESC, l.id DESC
+                                      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS mais_recentes,
+                       EXISTS (SELECT 1 FROM lancamentos_fornecedor e WHERE e.estorno_de_id = l.id) AS estornado
+                FROM lancamentos_fornecedor l
+                LEFT JOIN lancamentos_fornecedor o ON o.id = l.estorno_de_id
+                WHERE l.fornecedor_id = :fornecedorId
+                  AND l.usuario_id = :usuarioId
+            ) t
+            WHERE (:tipo = 'TODOS'
+                   OR (:tipo = 'COMPRAS' AND (t.categoria = 'COMPRA' OR t.categoria_original = 'COMPRA'))
+                   OR (:tipo = 'PAGAMENTOS' AND (t.categoria = 'PAGAMENTO' OR t.categoria_original = 'PAGAMENTO')))
+            ORDER BY t.data_competencia DESC, t.id DESC
+            """,
+            countQuery = """
+            SELECT COUNT(*)
+            FROM lancamentos_fornecedor l
+            LEFT JOIN lancamentos_fornecedor o ON o.id = l.estorno_de_id
+            WHERE l.fornecedor_id = :fornecedorId
+              AND l.usuario_id = :usuarioId
+              AND (:tipo = 'TODOS'
+                   OR (:tipo = 'COMPRAS' AND (l.categoria = 'COMPRA' OR o.categoria = 'COMPRA'))
+                   OR (:tipo = 'PAGAMENTOS' AND (l.categoria = 'PAGAMENTO' OR o.categoria = 'PAGAMENTO')))
+            """,
+            nativeQuery = true)
+    Page<ExtratoFornecedorPosicaoView> buscarExtrato(@Param("fornecedorId") Long fornecedorId,
+                                                     @Param("usuarioId") Long usuarioId,
+                                                     @Param("tipo") String tipo,
+                                                     Pageable pageable);
 
     @Query(value = """
             SELECT COALESCE(SUM(t.saldo), 0) AS total, COUNT(*) AS quantidade

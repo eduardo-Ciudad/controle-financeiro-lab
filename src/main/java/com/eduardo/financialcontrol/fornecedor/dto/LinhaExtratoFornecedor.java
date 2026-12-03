@@ -18,5 +18,8 @@ public record LinhaExtratoFornecedor(
         LocalDate dataCompetencia,
         String descricao,
         FormaPagamento formaPagamento,
-        OffsetDateTime criadoEm
+        OffsetDateTime criadoEm,
+        boolean estornado,
+        Categoria categoriaOriginal,
+        String observacao
 ) {}
