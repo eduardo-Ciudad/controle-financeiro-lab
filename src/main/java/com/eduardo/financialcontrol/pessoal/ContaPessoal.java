@@ -41,6 +41,27 @@ public class ContaPessoal {
     @Column(name = "data_pagamento")
     private LocalDate dataPagamento;
 
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private CategoriaConta categoria = CategoriaConta.OUTROS;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "grupo_id")
+    private GrupoConta grupo;
+
+    @Column(name = "numero_parcela")
+    private Integer numeroParcela;
+
+    @Column(name = "valor_pago", precision = 15, scale = 2)
+    private BigDecimal valorPago;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "forma_pagamento", length = 20)
+    private FormaPagamentoConta formaPagamento;
+
+    @Column(length = 255)
+    private String observacao;
+
     @Column(name = "criado_em", nullable = false, updatable = false)
     private OffsetDateTime criadoEm = OffsetDateTime.now();
 

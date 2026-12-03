@@ -1,7 +1,10 @@
 package com.eduardo.financialcontrol.pessoal;
 
+import com.eduardo.financialcontrol.pessoal.dto.AtualizarContaRequest;
 import com.eduardo.financialcontrol.pessoal.dto.ContaPessoalRequest;
 import com.eduardo.financialcontrol.pessoal.dto.ContaPessoalResponse;
+import com.eduardo.financialcontrol.pessoal.dto.PagamentoContaRequest;
+import com.eduardo.financialcontrol.pessoal.dto.PainelContasResponse;
 import com.eduardo.financialcontrol.pessoal.dto.ParcelamentoRequest;
 import com.eduardo.financialcontrol.pessoal.dto.ResumoMensalPessoalResponse;
 import jakarta.validation.Valid;
@@ -44,14 +47,39 @@ public class ContaPessoalController {
         return contaPessoalService.resumo(mes);
     }
 
+    @GetMapping("/painel")
+    public PainelContasResponse painel(
+            @RequestParam(required = false) String mes,
+            @RequestParam(required = false) String filtro,
+            @RequestParam(required = false) String busca) {
+        return contaPessoalService.painel(mes, filtro, busca);
+    }
+
+    @GetMapping("/vencidas")
+    public List<ContaPessoalResponse> vencidas() {
+        return contaPessoalService.vencidas();
+    }
+
     @PatchMapping("/{id}/pagar")
-    public ContaPessoalResponse pagar(@PathVariable Long id) {
-        return contaPessoalService.pagar(id);
+    public ContaPessoalResponse pagar(@PathVariable Long id,
+                                      @RequestBody(required = false) @Valid PagamentoContaRequest request) {
+        return contaPessoalService.pagar(id, request);
+    }
+
+    @PatchMapping("/{id}/desfazer-pagamento")
+    public ContaPessoalResponse desfazerPagamento(@PathVariable Long id) {
+        return contaPessoalService.desfazerPagamento(id);
+    }
+
+    @PutMapping("/{id}")
+    public ContaPessoalResponse atualizar(@PathVariable Long id, @RequestBody @Valid AtualizarContaRequest request) {
+        return contaPessoalService.atualizar(id, request);
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deletar(@PathVariable Long id) {
-        contaPessoalService.deletar(id);
+    public ResponseEntity<Void> deletar(@PathVariable Long id,
+                                        @RequestParam(defaultValue = "ESTA") EscopoConta escopo) {
+        contaPessoalService.deletar(id, escopo);
         return ResponseEntity.noContent().build();
     }
 }
