@@ -1,148 +1,171 @@
-# Financial Control Lab — Backend Multi-Tenant
+<div align="center">
 
-Sistema de gestão financeira multi-tenant — evolução do projeto freelance original. Cada usuário se cadastra, verifica seu email e tem acesso isolado aos seus próprios dados. Controla lançamentos de clientes e fornecedores, estoque de produtos, extratos mensais e dashboard de vendas com autenticação JWT, verificação de email, fluxos completos de alteração e recuperação de senha, rate limiting e arquitetura append-only para integridade dos dados.
+# Controle Financeiro · API
 
-## Tech Stack
+**Backend multi tenant de gestão financeira para pequenos negócios**
 
-- **Java 17** + **Spring Boot 3**
-- **Spring Security** + JWT
-- **PostgreSQL 16**
-- **Flyway** — 16 migrações versionadas
-- **Docker** — multi-stage build (`eclipse-temurin:17`, non-root user)
-- **Nginx** — reverse proxy com SSL
-- **Let's Encrypt / Certbot** — certificado HTTPS via DuckDNS
-- **Gmail SMTP** — verificação de email e notificações de senha assíncronas (`@Async`)
-- **Caffeine Cache** — rate limiting por IP
-- **GitHub Actions** — CI automatizado
-- **Swagger / OpenAPI** — documentação interativa
+![Java](https://img.shields.io/badge/Java_17-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white)
+![Spring Boot](https://img.shields.io/badge/Spring_Boot_3.5-6DB33F?style=for-the-badge&logo=springboot&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL_16-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
+![Nginx](https://img.shields.io/badge/Nginx-009639?style=for-the-badge&logo=nginx&logoColor=white)
 
-## Arquitetura
+[![CI](https://github.com/eduardo-Ciudad/controle-financeiro-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/eduardo-Ciudad/controle-financeiro-lab/actions/workflows/ci.yml)
+![Status](https://img.shields.io/badge/status-em_produção_para_cliente-16A34A?style=flat-square)
 
-```
-com.eduardo.financialcontrol
-├── auth/            # Registro, login, verificação de email, alteração e reset de senha
-├── cliente/         # CRUD de clientes + lançamentos (conta-corrente)
-├── fornecedor/      # CRUD de fornecedores + lançamentos de compra
-├── lancamento/      # Lançamentos gerais (categoria, natureza, forma de pagamento)
-├── produto/         # Catálogo com preço de custo / venda (margem 30%)
-├── estoque/         # Movimentações de entrada/saída, decremento integrado em vendas
-├── pessoal/         # Contas pessoais com parcelamento
-├── saldo/           # Dashboard, extrato mensal, resumo e cálculo de saldo
-├── email/           # EmailService — envio assíncrono (verificação, alteração e reset de senha)
-├── config/          # CORS, OpenAPI, RateLimitConfig (Caffeine)
-├── security/        # JwtFilter, JwtService, SecurityConfig, UsuarioAutenticadoService
-└── shared/          # GlobalExceptionHandler, exceções customizadas, ApiError DTO
-```
+[Demo](https://controle-financeiro-lab.vercel.app) · [Frontend](https://github.com/eduardo-Ciudad/controle-financeiro-lab-frontend) · [CiudadLab](https://ciudadlab.com.br)
 
-### Decisões técnicas
+</div>
 
-- **Multi-tenant por usuário** — isolamento completo de dados via `usuario_id` como FK em todas as tabelas (migração V14). Todas as queries filtram pelo usuário autenticado via `UsuarioAutenticadoService`, garantindo que nenhum usuário acesse dados de outro. Entidades usam atribuição de ownership por construtor (não setter) para prevenir transferência acidental.
-- **Append-only ledger** — lançamentos nunca são editados ou deletados; correções são feitas via estorno (novo lançamento inverso), garantindo rastreabilidade completa.
-- **Saldo computado** — o saldo é calculado em tempo real via `SUM` sobre os lançamentos, nunca armazenado diretamente. Isso elimina inconsistências entre saldo e histórico.
-- **Package-by-feature** — cada domínio (cliente, fornecedor, produto, etc.) é um pacote isolado com sua própria camada de controller, service, repository e DTOs.
-- **Rate limiting com Caffeine** — proteção contra abuso de requisições por IP, substituindo `ConcurrentHashMap` por Caffeine Cache com `expireAfterAccess` de 1 hora e `maximumSize` de 10.000 entradas.
-- **Verificação de email** — registro exige confirmação via link enviado por Gmail SMTP. Token UUID com expiração de 24h, envio assíncrono via `@Async`/`@EnableAsync`, endpoint de reenvio disponível.
-- **Tabela separada para tokens de senha** — em vez de adicionar colunas na tabela `usuarios` (que já tem tokens de verificação de email), os tokens de alteração e reset de senha usam a tabela `password_tokens` com enum `TipoTokenSenha` (ALTERACAO/RESET). Evita conflitos e escala melhor.
-- **Prevenção de enumeração de contas** — o endpoint `POST /auth/esqueci-senha` sempre retorna 200 independente do email existir ou não, impedindo que um atacante descubra quais emails estão cadastrados.
+<br>
+
+<table align="center">
+  <tr>
+    <td align="center"><strong>270+</strong><br><sub>testes automatizados</sub></td>
+    <td align="center"><strong>20</strong><br><sub>migrations Flyway</sub></td>
+    <td align="center"><strong>Append only</strong><br><sub>correção por estorno</sub></td>
+    <td align="center"><strong>Multi tenant</strong><br><sub>dados isolados por usuário</sub></td>
+  </tr>
+</table>
+
+## Sobre
+
+Meu primeiro freelance pago, que depois evoluiu para um sistema multi tenant. Cada usuário se cadastra, verifica o e-mail e tem acesso isolado aos próprios dados. O sistema controla clientes e fornecedores no modelo conta corrente, produtos e estoque, vendas no balcão, contas a pagar e um dashboard de vendas.
+
+**O problema.** O cliente é um revendedor que não conseguia acompanhar quanto entrava e quanto saía do negócio. Ele precisava de um lugar só para vendas, compras de fornecedores e estoque, com um saldo em que pudesse confiar.
 
 ## Funcionalidades
 
-- **Autenticação** — registro com verificação de email obrigatória e login com JWT. Usuários inativos (não verificados) não conseguem autenticar.
-- **Verificação de email** — ao registrar, o usuário recebe um email com link de verificação (token UUID, expiração 24h). Endpoints públicos para verificar (`GET /auth/verificar`) e reenviar (`POST /auth/reenviar-verificacao`).
-- **Alteração de senha** — usuário logado envia senha atual + nova senha; backend valida, hasheia a nova senha em staging na tabela `password_tokens` e envia email de confirmação. A senha só é aplicada quando o usuário clica no link do email (`GET /auth/confirmar-alteracao-senha`).
-- **Recuperação de senha** — usuário deslogado informa seu email; backend gera token com expiração de 1 hora e envia link por email. O usuário clica, define uma nova senha e envia via `POST /auth/resetar-senha`.
-- **Rate limiting** — proteção por IP via Caffeine Cache em todos os endpoints de autenticação, evitando abuso.
-- **Clientes** — cadastro completo com lançamentos no modelo conta-corrente; extrato agrupado por mês; coluna de saldo com indicador visual.
-- **Fornecedores** — cadastro + lançamentos de compra com preço unitário customizado por operação.
-- **Produtos** — catálogo com `precoCusto` e `precoVenda`, fórmula de margem de 30%.
-- **Estoque** — movimentações de entrada e saída; decremento automático integrado ao registrar vendas; enums `TipoMovimentacao` e `OrigemMovimentacao` para rastreabilidade.
-- **Contas pessoais** — CRUD com parcelamento automático e resumo mensal.
-- **Dashboard** — painel de vendas mensais com navegação por setas (mês anterior / próximo); resumo financeiro; extrato detalhado.
-- **Tratamento de erros** — `GlobalExceptionHandler` com `@RestControllerAdvice`, exceções customizadas e resposta padronizada via `ApiError`.
-- **Documentação** — Swagger/OpenAPI configurado via `OpenApiConfig`.
+| Área | O que faz |
+|---|---|
+| **Clientes** | Cadastro, lançamentos no modelo conta corrente, extrato agrupado por mês, resumo por cliente e reativação |
+| **Vendas no balcão** | Cliente de balcão por usuário, venda com baixa automática no estoque e pagamento vinculado à venda |
+| **Fornecedores** | Cadastro, compras com preço unitário por operação, pagamentos vinculados à compra e documento único por conta |
+| **Produtos** | Catálogo com preço de custo e de venda, resumo por produto e reativação |
+| **Estoque** | Entradas, saídas e ajustes com motivo (contagem, avaria, brinde, uso interno), estoque mínimo, situação (sem estoque, baixo, ok), cobertura em dias e valor total |
+| **Contas a pagar** | Contas únicas, parceladas ou mensais, por categoria, com pagar e desfazer pagamento, painel e lista de vencidas |
+| **Dashboard** | Vendas do mês, resumo diário e mensal e navegação por todo o histórico |
+| **Autenticação** | Registro com verificação de e-mail, login JWT, alteração de senha confirmada por e-mail e recuperação de senha |
 
-## Segurança
+## Decisões técnicas
 
-- JWT com role `ROLE_USER` hardcoded (todos os usuários são iguais, sem RBAC)
-- Senhas hasheadas com BCrypt
-- Credenciais externalizadas via variáveis de ambiente com fallback para dev
-- Bean Validation em DTOs (`@Email`, `@Size`, `@Positive`, `@NotBlank`)
-- Rate limiting por IP com Caffeine Cache em endpoints sensíveis
-- Container Docker roda como non-root user (`appuser`)
-- Verificação de email obrigatória no registro
-- Tokens de senha com expiração de 1 hora e flag `utilizado` para uso único
-- Prevenção de enumeração de contas no fluxo de recuperação de senha
+**Multi tenant por usuário.** Todas as tabelas têm `usuario_id`, e todas as consultas filtram pelo usuário autenticado via `UsuarioAutenticadoService`. A posse do registro é atribuída no construtor, nunca por setter, para não haver transferência acidental de dados entre contas.
 
-## Testes
+**Ledger append only.** Lançamentos nunca são editados nem apagados. Uma correção entra como estorno, um novo lançamento inverso, e o histórico fica rastreável do começo ao fim.
 
-Testes unitários com JUnit 5, Mockito e AssertJ cobrindo:
+**Saldo sempre calculado.** O saldo é a soma dos lançamentos, nunca um campo guardado. Não existe como saldo e histórico ficarem diferentes.
 
-- **AuthService** — login (credenciais válidas, inválidas, usuário inativo, email não cadastrado), solicitação de alteração de senha (senha correta, incorreta, nova igual à atual), confirmação de alteração (token válido, inválido, expirado), esqueci senha (email existente, inexistente), reset de senha (token válido, inválido, expirado)
-- **ClienteService, ProdutoService, EstoqueService, LancamentoService, ContaPessoalService, SaldoService** — operações de CRUD, validações de negócio e edge cases
+**Estoque com leitura de negócio.** A situação do produto e a cobertura em dias (quantidade dividida pela média vendida nos últimos 30 dias) são calculadas em classes de domínio puras, testadas sem banco.
 
-## Configuração
+**Package by feature.** Cada domínio (cliente, fornecedor, produto, estoque, pessoal, saldo) é um pacote com controller, service, repository e DTOs próprios.
 
-Todas as configurações são feitas via variáveis de ambiente:
+**Segurança nos fluxos de senha.** Tokens de alteração e de reset ficam numa tabela própria, com expiração de 1 hora e uso único. A nova senha só vale depois do clique no e-mail. O "esqueci minha senha" responde 200 sempre, para não revelar quais e-mails estão cadastrados, e os endpoints de autenticação têm rate limit por IP com Caffeine.
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+    FE[Frontend<br>Vercel] -->|HTTPS| NG[Nginx + Certbot]
+    NG --> API[API Spring Boot<br>Docker na VPS]
+    API --> DB[(PostgreSQL 16)]
+    API --> SM[Gmail SMTP<br>envio assíncrono]
+```
+
+```
+src/main/java/com/eduardo/financialcontrol
+├── auth         Registro, login, verificação de e-mail e fluxos de senha
+├── cliente      Clientes, cliente de balcão e lançamentos
+├── fornecedor   Fornecedores e lançamentos de compra
+├── lancamento   Lançamentos gerais e vendas
+├── produto      Catálogo com custo e venda
+├── estoque      Movimentações, ajustes, situação e cobertura
+├── pessoal      Contas a pagar, grupos parcelados e mensais
+├── saldo        Dashboard, extrato e resumos
+├── email        Envio assíncrono
+├── config       CORS, OpenAPI, rate limit
+├── security     JWT, filtro e usuário autenticado
+└── shared       Tratamento global de erros
+```
+
+## Stack
+
+| Camada | Tecnologias |
+|---|---|
+| Base | Java 17, Spring Boot 3.5, Spring Security, Spring Data JPA |
+| Dados | PostgreSQL 16, Flyway (20 migrations) |
+| Segurança | JJWT, BCrypt, Bucket4j, Caffeine |
+| E-mail | Spring Mail com Gmail SMTP e `@Async` |
+| Documentação | Springdoc OpenAPI |
+| Qualidade | JUnit 5, Mockito, AssertJ, GitHub Actions |
+| Infra | Docker multi stage com usuário não root, Nginx, Let's Encrypt, VPS |
+
+## Como rodar
+
+**Com Docker**
+
+```bash
+git clone https://github.com/eduardo-Ciudad/controle-financeiro-lab.git
+cd controle-financeiro-lab
+docker compose up -d --build
+```
+
+**Sem Docker** (Java 17 e PostgreSQL com o banco `controlefinanceiro_lab`)
+
+```bash
+./mvnw spring-boot:run
+```
+
+A documentação interativa fica em `/swagger-ui.html` com a aplicação rodando.
+
+<details>
+<summary><strong>Variáveis de ambiente</strong></summary>
+
+<br>
 
 | Variável | Descrição |
 |---|---|
 | `SPRING_DATASOURCE_URL` | URL de conexão do PostgreSQL |
 | `SPRING_DATASOURCE_USERNAME` | Usuário do banco |
 | `SPRING_DATASOURCE_PASSWORD` | Senha do banco |
-| `JWT_SECRET` | Chave secreta para assinatura dos tokens (mín. 32 caracteres) |
-| `CORS_ORIGINS` | Origem(ns) permitida(s) para CORS (separadas por vírgula) |
-| `MAIL_USERNAME` | Email Gmail para envio de verificação |
-| `MAIL_PASSWORD` | Senha de app do Gmail (16 caracteres) |
-| `APP_FRONTEND_URL` | URL do frontend (para links de verificação e reset de senha) |
+| `JWT_SECRET` | Chave de assinatura dos tokens (mínimo de 32 caracteres) |
+| `CORS_ORIGINS` | Origens permitidas, separadas por vírgula |
+| `MAIL_USERNAME` | Conta Gmail usada no envio |
+| `MAIL_PASSWORD` | Senha de app do Gmail |
+| `APP_FRONTEND_URL` | URL do frontend, usada nos links dos e-mails |
 
-## Deploy
+</details>
 
-Hospedado em VPS Linux (Hostinger KVM1, Ubuntu 24.04) com infraestrutura própria:
+<details>
+<summary><strong>Endpoints principais</strong></summary>
 
-- **Backend** — Docker container com Spring Boot, atrás de Nginx como reverse proxy
-- **Banco de dados** — PostgreSQL 16 em container Docker com volume persistente
-- **SSL** — Certificado HTTPS via Let's Encrypt (Certbot) com subdomínio DuckDNS (`controlefinanceirolab.duckdns.org`)
-- **Frontend** — Vercel (HTML/CSS/JS estático)
-- **CI** — GitHub Actions com PostgreSQL 16 service container e JDK 17
+<br>
 
-### Subindo com Docker Compose
+| Área | Rotas |
+|---|---|
+| Autenticação | `POST /auth/register`, `/auth/login`, `/auth/reenviar-verificacao`, `/auth/alterar-senha`, `/auth/esqueci-senha`, `/auth/resetar-senha` · `GET /auth/verificar`, `/auth/confirmar-alteracao-senha` |
+| Clientes | CRUD em `/clientes` |
+| Fornecedores | CRUD em `/fornecedores`, `GET /fornecedores/resumo`, `GET /fornecedores/{id}/resumo`, `POST /fornecedores/{id}/reativar` |
+| Produtos | CRUD em `/produtos`, `GET /produtos/resumo`, `GET /produtos/{id}/resumo`, `POST /produtos/{id}/reativar` |
+| Estoque | `GET /produtos/{id}/estoque`, `GET /produtos/{id}/movimentacoes`, `POST /produtos/{id}/estoque/ajustes`, `GET /produtos/estoque/valor-total` |
+| Lançamentos | `/lancamentos`, `/lancamentos-fornecedor`, `GET /lancamentos/resumo-mensal` |
+| Contas a pagar | `/pessoal`, `POST /pessoal/parcelamentos`, `GET /pessoal/resumo`, `/pessoal/painel`, `/pessoal/vencidas` · `PATCH /pessoal/{id}/pagar`, `/pessoal/{id}/desfazer-pagamento` |
+| Saldo e extrato | `/saldo`, `/extrato` |
+| Dashboard | `GET /dashboard`, `/dashboard/resumo-diario`, `/dashboard/resumo-mes` |
+
+</details>
+
+## Testes
 
 ```bash
-git clone https://github.com/eduardo-Ciudad/controle-financeiro-lab.git
-cd controle-financeiro-lab
-# Configure as variáveis de ambiente no docker-compose.yml
-docker compose up -d --build
+./mvnw test
 ```
 
-### Rodando localmente sem Docker
+São mais de 270 testes em 24 classes, cobrindo autenticação e fluxos de senha, clientes, vendas no balcão, fornecedores, produtos, estoque (situação, cobertura, extrato e ajustes), lançamentos, contas a pagar e cálculo de saldo. O CI no GitHub Actions roda a suíte contra um PostgreSQL 16 a cada push e pull request na `main`.
 
-```bash
-# Configure o application.properties com seu banco local
-./mvnw spring-boot:run
-```
+<br>
 
-## Endpoints principais
+<div align="center">
 
-| Módulo | Base path | Operações |
-|---|---|---|
-| Auth | `/auth` | Registro (`POST /register`), login (`POST /login`), verificação (`GET /verificar`), reenvio (`POST /reenviar-verificacao`), alterar senha (`POST /alterar-senha`), confirmar alteração (`GET /confirmar-alteracao-senha`), esqueci senha (`POST /esqueci-senha`), resetar senha (`POST /resetar-senha`) |
-| Clientes | `/clientes` | CRUD completo |
-| Fornecedores | `/fornecedores` | CRUD completo |
-| Produtos | `/produtos` | CRUD com preço de custo/venda |
-| Estoque | `/estoque` | Movimentações de entrada/saída |
-| Lançamentos | `/lancamentos` | Lançamentos gerais |
-| Lançamentos Fornecedor | `/lancamentos-fornecedor` | Lançamentos de compra |
-| Saldo | `/saldo` | Consulta de saldo por cliente |
-| Extrato | `/extrato` | Extrato mensal agrupado |
-| Dashboard | `/dashboard` | Resumo de vendas mensais |
-| Resumo | `/resumo` | Visão geral financeira |
+Feito por **Eduardo** na [CiudadLab](https://ciudadlab.com.br) · [LinkedIn](https://www.linkedin.com/in/eduardociudadf) · [GitHub](https://github.com/eduardo-Ciudad)
 
-> Documentação interativa disponível em `/swagger-ui.html` após subir a aplicação.
-
-## Autor
-
-**Eduardo Ciudad** — Desenvolvedor Backend Java
-
-- GitHub: [github.com/eduardo-Ciudad](https://github.com/eduardo-Ciudad)
-- LinkedIn: [linkedin.com/in/eduardociudadf](https://linkedin.com/in/eduardociudadf/)
-- Instagram: [@ciudad_dev](https://instagram.com/ciudad_dev)
+</div>
